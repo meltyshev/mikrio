@@ -1,3 +1,9 @@
+---
+description:
+  Build mikrio from source, preview the documentation, and run the tests for the
+  interface you change.
+---
+
 # Building and testing
 
 Run commands from the repository root. Use the Rust toolchain in
@@ -7,35 +13,8 @@ dependencies are locked in `packages/python/uv.lock`. A C compiler and the
 platform SDK are required for native builds. End users of wheels and native npm
 packages do not need Rust.
 
-The Checks workflow runs dependency audits on each change, each complete release
-validation, and weekly on `main`. These use cargo-deny 0.20.2 for Rust
-advisories, licenses, and sources, pnpm audit for both JavaScript lockfiles, and
-the locked pip-audit version for the Python contributor and SDK graphs. Audit
-failures block release assembly; dependency upgrades and exceptions still
-require maintainer review.
-
-Run `python3 -m tools.dependencies` before compiling a changed Rust graph. It
-verifies registry checksums, release ages, and yanks for both Cargo lockfiles.
-pnpm and uv enforce their configured release-age policies. CI uses frozen or
-locked installs with dependency scripts and Python source builds disabled.
-
-Enable Renovate for the repository using `.github/renovate.json`. It groups
-routine update proposals weekly with the same three-day delay and no automatic
-merging. Security fixes are proposed separately for maintainer review.
-
-After the dependency audit, source linting, Rust tests, tooling/SDK tests, and
-native distribution builds run independently. Formatting and
-platform-independent linting run once. Linux arm64 and macOS arm64 each run the
-core Rust tests and the remaining workspace in separate jobs, retaining serial
-test execution within each job. Both feature configurations, Clippy, rustdoc,
-tooling, and SDK coverage remain required. `Checks passed` is the required
-aggregate status.
-
-Release calls Checks with its `release` input enabled. This adds source
-archives, all five native targets, additional runtime tests, and final bundle
-assembly. The same input is available on manual Checks runs for validation
-without publishing. See the [release guide](releasing.md) for approvals and
-publication.
+Run the checks for the part of mikrio you change. For repository layout, coding
+conventions, and pull requests, see [Contributing](../CONTRIBUTING.md).
 
 ## Setup
 
@@ -44,7 +23,8 @@ rustup show
 python3 -m tools.version check
 python3 -m tools.dependencies
 pnpm install --frozen-lockfile
-uv sync --project packages/python --locked --group build --no-install-project --no-build
+uv sync --project packages/python --locked --group build \
+  --no-install-project --no-build
 ```
 
 Use `--offline` with Cargo, pnpm, and uv only after the corresponding locked
@@ -52,10 +32,25 @@ inputs are cached. The workspace disables npm lifecycle scripts. Native npm
 packages are intentionally excluded from source-workspace dependency resolution;
 the installed-package tests select locally built archives explicitly.
 
+## Preview the documentation
+
+From the repository root, build the static site and serve it locally. Open the
+loopback URL printed by Astro.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm docs:build
+pnpm docs:preview
+```
+
+The build renders the Markdown in `docs/` and includes runnable code from
+`examples/` and the Rust crate. After an edit, rebuild to refresh
+`.cache/docs-site/`, including the search index.
+
 ## C and C++ checks
 
 ```sh
-for source in tests/ffi/*.c; do
+for source in tests/ffi/*.c examples/c/store_info.c; do
   cc -std=c11 -Wall -Wextra -Werror -pthread -fsyntax-only \
     -I crates/mikrio-ffi/include "$source"
 done
@@ -63,13 +58,9 @@ c++ -std=c++20 -Wall -Wextra -Werror -pthread -fsyntax-only \
   -I crates/mikrio-ffi/include tests/ffi/layout.cpp
 ```
 
-CI runs these checks before toolchain setup in each Unix native job. They
-require only the checked-in headers and platform compilers. The installed
-consumer tests below separately verify linking and runtime behavior against the
-C distribution. The shared native matrix builds and tests CLI, C, Node.js, and
-Python distributions on Linux arm64, macOS arm64, and Windows x86_64 for every
-change. Complete release validation adds Linux x86_64 and macOS x86_64. Linux
-packages are built and tested in the pinned manylinux 2.28 containers.
+These commands check the public header with Unix compilers. Run the
+[installed consumer tests](#installed-consumers) to verify linking and runtime
+behavior against a built C distribution.
 
 The C administration harness also has subprocess protocol tests. Each native job
 runs them before compiling the distributions so pipe failures surface early.
@@ -106,8 +97,8 @@ they are not ordinary standalone tests. The default test command does not cover
 power loss, full-capacity workloads, or every supported platform.
 
 `CARGO_INCREMENTAL=0` and `CARGO_PROFILE_DEV_DEBUG=0` reduce development disk
-use. Release builds are a separate validation configuration. Parser fuzz targets
-and seed inputs live in `fuzz/`; ordinary CI does not run fuzzing.
+use. Parser fuzz targets and seed inputs live in `fuzz/`; ordinary CI does not
+run fuzzing.
 
 ## Python, TypeScript, and Markdown checks
 
@@ -115,9 +106,9 @@ Using the Python environment created above:
 
 ```sh
 uv run --project packages/python --no-sync python -m ruff check \
-  tools schema packages/python tests
+  tools schema packages/python examples/python examples/browser-upload tests
 uv run --project packages/python --no-sync python -m ruff format --check \
-  tools schema packages/python tests
+  tools schema packages/python examples/python examples/browser-upload tests
 uv run --project packages/python --no-sync python -m mypy --strict tools schema
 node node_modules/typescript-compiler/bin/tsc -p packages/node/tsconfig.json
 node node_modules/typescript-compiler/bin/tsc \
@@ -132,13 +123,16 @@ pnpm exec prettier --check \
   '.github/actions/**/*.yaml' '.github/workflows/*.yaml' \
   .github/renovate.json .prettierrc.json \
   package.json pnpm-workspace.yaml eslint.config.mjs \
+  'tools/docs/*.mjs' 'tools/docs/src/*.{ts,css}' \
+  'examples/node/*.mjs' examples/browser-upload/upload.html \
   'packages/*/*.json' 'examples/**/package.json' 'examples/**/tsconfig.json' \
   'tests/sdk/node/*.json' tests/sdk/node/pnpm-workspace.yaml \
   packages/node/src packages/node/tests \
   examples/node/attachments/src examples/node/attachments/tests \
   tests/sdk/node/src
 pnpm exec prettier --check \
-  '*.md' 'docs/**/*.md' 'crates/*/README.md' 'packages/*/README.md' \
+  '*.md' '.github/*.md' 'docs/**/*.md' \
+  'crates/*/README.md' 'packages/*/README.md' \
   'examples/**/README.md' 'vendor/**/*.md'
 ```
 
@@ -148,12 +142,8 @@ explicitly to avoid selecting the parser's compiler version by accident.
 
 ## Native distributions
 
-The build tool stages real Cargo outputs and their matching SQLite companion,
-then checks native archive contents. It does not publish anything.
-
-Supplemental license texts in `vendor/licenses/` are verified against their
-reviewed SHA-256 digests. Git attributes preserve their exact bytes during
-checkout, including on Windows with automatic line-ending conversion enabled.
+Build the package for the interface you changed. The build tool includes the
+matching SQLite companion and checks the archive contents.
 
 ```sh
 python3 -m tools.build cli
@@ -173,27 +163,11 @@ import library for `mikrio.dll`. The DLL export-name column must match the
 public header exactly; alias annotations are not additional exported names.
 Mismatches report the export table and missing or unexpected symbols.
 
-Linux wheels for PyPI must be built and checked against an actual manylinux
-baseline. Pass its validated tag with `--compatibility`; do not relabel an
-arbitrary Linux build to imply an older glibc floor. Keep the shared SQLite
-loader identity when inspecting or repairing native dependencies. Release
-auditing permits ZIP directory entries and updates to the wheel's `WHEEL` and
-`RECORD` metadata, but rejects added, removed, renamed, or changed payload
-files.
-
-The Node.js build requires the contributor dependencies and invokes `npm pack`
-with scripts disabled. The Python build invokes the locked maturin version. Rust
-source packaging orders maintained dependencies before their consumers. Test the
-archives with an external consumer before publishing, then verify installation
-from the registry.
-
-`tools.build_release` composes these builders and the installed-consumer tests
-used by the release workflow. Use `native --target macos-arm64` (or another
-native target name from the support guide) for CLI, C, Node.js, and Python
-archives, or `sources` for Rust archives and the Python sdist. Select an empty
-directory with `--output`; these commands build and test without publishing. On
-Unix, add `--go go --attachments` to exercise the independent Go C consumer and
-the installed Node.js attachment example against those same archives.
+For changes to Linux packaging, build wheels in the target manylinux environment
+and pass its tag with `--compatibility`. For changes to the Node.js package,
+install the contributor dependencies before building. Use the
+[installed consumer tests](#installed-consumers) to exercise your local
+archives.
 
 For a complete local Windows check, use the pinned tool versions listed above
 and an x64 MSVC developer shell with `cl`, `link`, and `dumpbin` on `PATH`. Run
@@ -203,13 +177,14 @@ from the repository root with an empty output directory:
 rustup show
 uv run --no-project python -m unittest discover -s tests/ffi
 pnpm install --frozen-lockfile
-uv sync --project packages/python --locked --group build --no-install-project --no-build
-uv run --project packages/python --no-sync python -m tools.build_release native --target windows-x86_64 --output dist/windows
+uv sync --project packages/python --locked --group build `
+  --no-install-project --no-build
+uv run --project packages/python --no-sync python -m tools.build_release `
+  native --target windows-x86_64 --output dist/windows
 ```
 
 This builds CLI, C, Node.js, and Python archives and tests their installed
-contents. A successful compile alone does not complete this check. Checks uses
-this same command for the Windows target in ordinary and release validation.
+contents.
 
 Verify the maintained S3 templates with
 `python3 -m tools.regenerate_s3s --check`. Omit `--check` to regenerate the
@@ -249,10 +224,9 @@ directories must be absolute and refer to the same filesystem identity because
 canonical paths can resolve aliases and use extended Windows path syntax.
 
 The Rust consumer extracts the source archives and substitutes them for the
-unpublished registry names. It verifies the selected third-party dependencies
-against `Cargo.lock` before compilation, builds with `--locked`, then runs a
-relocated executable with its SQLite companion. Repeat registry verification
-after the maintained dependencies are published.
+registry dependencies. It verifies the selected third-party dependencies against
+`Cargo.lock` before compilation, builds with `--locked`, then runs a relocated
+executable with its SQLite companion.
 
 ## SDK tests
 

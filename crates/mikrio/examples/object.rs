@@ -1,12 +1,10 @@
-//! Run with a fresh directory; retain the object so it can be inspected afterward.
+//! Run with a fresh directory. The object remains available for inspection.
 
 use std::error::Error;
 use std::io::Write;
 
-use mikrio::{
-    ChecksumAlgorithm, ChecksumMode, CreateBucketInput, GetObjectInput, OpenOptions,
-    PutObjectInput, Store,
-};
+use mikrio::{ChecksumAlgorithm, ChecksumMode, OpenOptions, Store};
+use mikrio::{CreateBucketInput, GetObjectInput, PutObjectInput};
 
 const PAYLOAD: &[u8] = b"Hello from mikrio.\n";
 
@@ -23,13 +21,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         let store = Store::open(OpenOptions::new(directory)).await?;
         let result = round_trip(&store).await;
 
-        // Always join store cleanup, including an upload/read/validation failure.
+        // Wait for store cleanup even when the round trip fails.
         let close = store.close().await;
 
         if let Err(error) = close {
-            return Err(
-                format!("store close failed: {error}; operation result: {result:?}").into(),
-            );
+            let operation = format!("operation result: {result:?}");
+            let message = format!("store close failed: {error}; {operation}");
+            return Err(message.into());
         }
 
         result
@@ -64,10 +62,14 @@ async fn round_trip(store: &Store) -> Result<(), Box<dyn Error>> {
     let close = selected.body_mut().close().await;
 
     if let Err(error) = close {
-        return Err(format!("body close failed: {error}; read result: {bytes:?}").into());
+        let read = format!("read result: {bytes:?}");
+        let message = format!("body close failed: {error}; {read}");
+        return Err(message.into());
     }
 
-    if bytes? != PAYLOAD || selected.checksum_sha256() != written.checksum_sha256() {
+    let checksum = written.checksum_sha256();
+
+    if bytes? != PAYLOAD || selected.checksum_sha256() != checksum {
         return Err("readback differs from the acknowledged upload".into());
     }
 

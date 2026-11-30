@@ -1,3 +1,9 @@
+---
+description:
+  Learn how mikrio stores metadata and object data, publishes writes, reclaims
+  space, and migrates the on-disk format.
+---
+
 # Storage architecture
 
 mikrio stores transactional metadata in SQLite and object bytes in immutable

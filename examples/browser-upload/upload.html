@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>Upload a text file</title>
+  <form>
+    <label>Signed URL <input name="url" type="url" required /></label>
+    <label>Text file <input name="file" type="file" required /></label>
+    <button>Upload</button>
+    <output aria-live="polite"></output>
+  </form>
+
+  <script type="module">
+    const form = document.querySelector("form");
+    const status = document.querySelector("output");
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const fields = new FormData(form);
+
+      try {
+        const response = await fetch(fields.get("url"), {
+          method: "PUT",
+          headers: { "Content-Type": "text/plain" },
+          body: fields.get("file"),
+        });
+
+        status.value = response.ok
+          ? "Uploaded"
+          : `Upload failed: ${response.status}`;
+      } catch (error) {
+        status.value = error.message;
+      }
+    });
+  </script>
+</html>

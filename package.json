@@ -8,13 +8,19 @@
   },
   "packageManager": "pnpm@12.18.0",
   "devDependencies": {
+    "@astrojs/starlight": "0.43.2",
     "@eslint/js": "10.0.1",
     "@types/node": "26.6.6",
+    "astro": "7.4.13",
     "eslint": "10.14.0",
     "prettier": "3.9.10",
     "typescript": "6.0.3",
     "typescript-compiler": "npm:typescript@7.0.2",
     "typescript-eslint": "8.72.1",
     "yaml": "2.9.1"
+  },
+  "scripts": {
+    "docs:build": "node tools/docs/prepare-content.mjs && astro build --root tools/docs",
+    "docs:preview": "cd tools/docs && astro preview"
   }
 }

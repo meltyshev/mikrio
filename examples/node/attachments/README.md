@@ -8,8 +8,8 @@ upload.
 
 ## Local setup
 
-Follow the [build guide](../../../docs/building.md#setup), then build the
-Node.js archives and compile the example from the repository root:
+Follow the [build guide][setup], then build the Node.js archives and compile the
+example from the repository root:
 
 ```sh
 python3 -m tools.build node
@@ -205,5 +205,8 @@ minute. Restore tests stop processes before copying application and storage
 state; the unclean variant also checks WAL recovery after process termination.
 These tests cover process recovery, not power loss or remote AWS deployment.
 
-[backup-and-recovery]: ../../../docs/operations.md#backup-and-recovery
-[operations-guide]: ../../../docs/operations.md#https-and-browser-access
+[setup]: https://meltyshev.github.io/mikrio/building/#setup
+[backup-and-recovery]:
+  https://meltyshev.github.io/mikrio/operations/#backup-and-recovery
+[operations-guide]:
+  https://meltyshev.github.io/mikrio/operations/#https-and-browser-access

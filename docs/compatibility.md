@@ -1,3 +1,9 @@
+---
+description:
+  Check which S3 requests, conditional writes, multipart operations, and access
+  controls mikrio supports.
+---
+
 # S3 compatibility
 
 mikrio implements a local, general-purpose S3 subset. It is not a complete AWS

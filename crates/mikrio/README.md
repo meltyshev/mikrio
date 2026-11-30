@@ -7,7 +7,7 @@ enabled by default; disable default features for direct storage access only.
 Explicitly close bodies, listeners, and stores while the Tokio runtime remains
 alive.
 
-See the [project documentation](https://github.com/meltyshev/mikrio) for
+See the [project documentation](https://meltyshev.github.io/mikrio/) for
 building, deployment, compatibility, and the required shared SQLite runtime.
 
 Licensed under Apache-2.0.

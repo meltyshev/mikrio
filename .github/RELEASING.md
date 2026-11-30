@@ -1,12 +1,12 @@
 # Releasing
 
-The [Release workflow](../.github/workflows/release.yaml) validates, builds, and
-publishes the distribution archives. Start it through **Actions -> Release ->
-Run workflow** from `main`. It calls [Checks](../.github/workflows/checks.yaml)
-with the complete release matrix, attests the resulting bundle, creates
-`v<version>` for the tested commit, and waits for registry environment
-approvals. Maintainers review the source, release notes, platform limits, and
-completed artifacts before approving publication of those exact archives.
+The [Release workflow](workflows/release.yaml) validates, builds, and publishes
+the distribution archives. Start it through **Actions -> Release -> Run
+workflow** from `main`. It calls [Checks](workflows/checks.yaml) with the
+complete release matrix, attests the resulting bundle, creates `v<version>` for
+the tested commit, and waits for registry environment approvals. Maintainers
+review the source, release notes, platform limits, and completed artifacts
+before approving publication of those exact archives.
 
 The version comes from the committed package metadata; the workflow does not
 change versions or commit source files. Leave `bootstrap` unchecked for trusted
@@ -68,8 +68,9 @@ those components also changed. Rebuild affected archives and notices.
 ## Build and inspect
 
 Use a clean, reviewed source commit and locked inputs. Run the checks in the
-[build guide](building.md), including installed-consumer tests and dependency
-audits. Record tested platforms and known limitations in the release notes.
+[build guide](../docs/building.md), including installed-consumer tests and
+dependency audits. Record tested platforms and known limitations in the release
+notes.
 
 Build the source crates, Python sdist and wheels, Node.js wrapper and five
 native packages, and CLI/C archives for the five distribution targets. The
@@ -89,6 +90,9 @@ files immutable. Repository or metadata changes after the build require affected
 artifacts to be rebuilt and checked before publication.
 
 ## GitHub repository setup
+
+Enable Renovate using `.github/renovate.json` for weekly dependency update
+proposals and separate security fixes.
 
 1. In **Settings -> Actions -> General**, enable Actions and allow the pinned
    actions used by the workflows. The default **Workflow permissions** can stay

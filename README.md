@@ -16,8 +16,11 @@ Multiple processes on the same host can open the same store.
 
 Use a dedicated directory on a local filesystem. Network filesystems,
 cloud-synchronized directories, and access from multiple hosts are unsupported.
-See [compatibility](docs/compatibility.md) for the supported S3 subset and
-[support](SUPPORT.md) for platform and runtime boundaries.
+See [compatibility][compatibility] for the supported S3 subset and
+[support][support] for platform and runtime boundaries.
+
+Start with [the documentation][docs], [test S3 code locally with boto3][boto3],
+or store your first object in [Python][python] or [Node.js][node].
 
 ## Installation
 
@@ -35,8 +38,8 @@ Releases are distributed through
 [GitHub Releases](https://github.com/meltyshev/mikrio/releases), crates.io,
 PyPI, and npm. Use the matching version of each native package and its bundled
 SQLite companion. The CLI and C archives must be extracted together with that
-companion. The [build guide](docs/building.md) covers building from source and
-deploying Rust applications.
+companion. The [build guide][building] covers building from source and deploying
+Rust applications.
 
 ```sh
 pip install mikrio
@@ -51,11 +54,13 @@ from mikrio import Store
 
 with Store.open(directory="./storage") as store:
     store.create_bucket(bucket="photos")
+
     store.put_object(bucket="photos", key="hello.txt", body=b"Hello, world!")
 
-    with store.listen() as server:
-        print(server.endpoint)
-        # Configure an S3 client with server.region and server.credentials.
+    result = store.get_object(bucket="photos", key="hello.txt")
+
+    with result.body as body:
+        print(body.read_all(max_bytes=1024).decode("utf-8"))
 ```
 
 ## Node.js
@@ -67,6 +72,7 @@ const store = await Store.open({ directory: "./storage" });
 
 try {
   await store.createBucket({ bucket: "photos" });
+
   await store.putObject({
     bucket: "photos",
     key: "hello.txt",
@@ -87,27 +93,40 @@ mikrio serve ./storage --port 9000
 The listener binds to loopback by default. Readiness output includes temporary
 owner credentials; keep it private. For applications, create a principal, apply
 a scoped policy, and issue a persistent access key as described in the
-[operations guide](docs/operations.md).
+[operations guide][operations].
 
 ## Documentation
 
-- [API and ownership](docs/api.md)
-- [S3 compatibility](docs/compatibility.md)
-- [CLI, deployment, backup, and recovery](docs/operations.md)
-- [Storage architecture](docs/storage.md)
-- [Building and testing](docs/building.md)
+- [API and ownership][api]
+- [S3 compatibility][compatibility]
+- [CLI, deployment, backup, and recovery][operations]
+- [Storage architecture][storage]
+- [Building and testing][building]
 - [Attachment example](examples/node/attachments/README.md)
-- [Contributing](CONTRIBUTING.md) and [security reporting](SECURITY.md)
+- [Contributing][contributing] and [security reporting](SECURITY.md)
 
 Build the Rust API documentation with `cargo doc -p mikrio --no-deps`. Python
 ships type stubs and `py.typed`; Node.js ships TypeScript declarations. The C
 interface is declared in [`mikrio.h`](crates/mikrio-ffi/include/mikrio.h).
 
 Language APIs may evolve before 1.0. The C ABI and on-disk format have
-independent versioning. See [the compatibility policy](docs/api.md#versioning).
+independent versioning. See [the compatibility policy][versioning].
 
 ## License
 
 [Apache-2.0](LICENSE). Native distributions include their third-party notices.
 Maintained dependencies and their upstream origins are described in
 [vendor/README.md](vendor/README.md).
+
+[docs]: https://meltyshev.github.io/mikrio/
+[boto3]: https://meltyshev.github.io/mikrio/guides/boto3/
+[python]: https://meltyshev.github.io/mikrio/guides/python/
+[node]: https://meltyshev.github.io/mikrio/guides/node/
+[api]: https://meltyshev.github.io/mikrio/api/
+[compatibility]: https://meltyshev.github.io/mikrio/compatibility/
+[operations]: https://meltyshev.github.io/mikrio/operations/
+[storage]: https://meltyshev.github.io/mikrio/storage/
+[building]: https://meltyshev.github.io/mikrio/building/
+[contributing]: https://meltyshev.github.io/mikrio/contributing/
+[support]: https://meltyshev.github.io/mikrio/support/
+[versioning]: https://meltyshev.github.io/mikrio/api/#versioning

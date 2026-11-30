@@ -16,7 +16,7 @@ or explicitly close stores, listeners, and response bodies. The wheel includes
 type stubs, `py.typed`, and the matching SQLite companion; keep the package
 intact.
 
-See the [project documentation](https://github.com/meltyshev/mikrio) for the
+See the [project documentation](https://meltyshev.github.io/mikrio/) for the
 API, compatibility, platform limits, and backup and recovery.
 
 Licensed under Apache-2.0. Native dependencies have separate bundled notices.

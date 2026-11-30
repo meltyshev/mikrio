@@ -1,3 +1,9 @@
+---
+description:
+  Run the mikrio CLI, issue application credentials, configure HTTPS, and back
+  up or restore a store.
+---
+
 # Operations
 
 Use a dedicated directory on a local filesystem, owned by the application

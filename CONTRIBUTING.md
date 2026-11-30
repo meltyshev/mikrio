@@ -1,3 +1,9 @@
+---
+description:
+  Find the code for your change, follow the repository conventions, and open a
+  pull request.
+---
+
 # Contributing
 
 Use [GitHub issues](https://github.com/meltyshev/mikrio/issues) for bug reports
@@ -8,10 +14,8 @@ change. Include a focused regression test for a behavior change and explain the
 problem, resulting behavior, and tests run in the pull request. Keep formatting
 changes separate from changes to storage or ownership.
 
-Maintainers may push directly to `main` after running the applicable local
-checks. Contributor changes use pull requests with maintainer approval and
-passing checks, then squash merge. A failed check on `main` must be fixed or
-reverted before release.
+Open a pull request against `main`. A maintainer reviews the change and squash
+merges it once the required checks pass.
 
 ## Repository layout
 
@@ -27,8 +31,9 @@ reverted before release.
 | `packages/`                       | Language packages and consumer tests |
 | `tests/`                          | Contract, SDK, and embedding tests   |
 | `schema/`                         | SQL constraint and migration tests   |
-| `tools/`                          | Build and packaging tools            |
-| `examples/`                       | Runnable applications                |
+| `docs/`                           | Guides, reference, and architecture  |
+| `tools/`                          | Build, packaging, and site tooling   |
+| `examples/`                       | Runnable examples and applications   |
 | `vendor/`                         | Maintained dependency sources        |
 
 ## Implementation
@@ -50,7 +55,8 @@ invariants. Comments describe the current behavior.
 Use US English for identifiers, comments, documentation, and messages. Keep
 comments, Markdown, and other readable files ASCII-only unless non-ASCII text is
 required by syntax or data, such as Unicode test fixtures. Preserve exact
-external API names, URLs, and third-party license and attribution text.
+external API names, URLs, and third-party license and attribution text. Wrap
+Markdown prose at 80 characters using the repository Prettier settings.
 
 Use rustfmt and strict Clippy for Rust, Ruff and mypy for Python, and Prettier,
 ESLint, and TypeScript for Node.js. Do not suppress a warning across a module to
@@ -85,12 +91,3 @@ disable audits or introduce package-specific checks in build scripts.
 Internal native packages are pinned to the coordinated project version. The
 maintained dependencies in `vendor/` retain separate upstream-based versions;
 preserve their licenses, patch descriptions, and generated-source checks.
-
-## Releases
-
-Maintainers choose the release version and review release notes. Run the Release
-workflow from `main` to validate the complete distribution set, create the
-version tag, and publish the tested archives after registry environment
-approval. Use its `bootstrap` checkbox when new registry packages require secret
-tokens. Checks can also validate the complete release bundle without publishing.
-See the [release guide](docs/releasing.md).

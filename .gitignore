@@ -31,3 +31,6 @@ __pycache__/
 
 # Operating system files
 .DS_Store
+
+# Astro content cache
+/tools/docs/.astro/

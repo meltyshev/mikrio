@@ -25,7 +25,7 @@ are included. Native packages are selected for the operating system and CPU;
 there is no install script or compiler fallback. Keep the matching SQLite
 companion with its native package.
 
-See the [project documentation](https://github.com/meltyshev/mikrio) for the
+See the [project documentation](https://meltyshev.github.io/mikrio/) for the
 API, compatibility, platform limits, and backup and recovery.
 
 Licensed under Apache-2.0. Native dependencies have separate bundled notices.

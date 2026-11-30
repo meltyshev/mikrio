@@ -132,10 +132,10 @@ jobs:
         run: cargo fmt -- --check
 
       - name: Lint Python with Ruff
-        run: uv run --project packages/python --no-sync python -m ruff check tools schema packages/python tests
+        run: uv run --project packages/python --no-sync python -m ruff check tools schema packages/python examples/python examples/browser-upload tests
 
       - name: Check Python formatting with Ruff
-        run: uv run --project packages/python --no-sync python -m ruff format --check tools schema packages/python tests
+        run: uv run --project packages/python --no-sync python -m ruff format --check tools schema packages/python examples/python examples/browser-upload tests
 
       - name: Check Python types with mypy
         run: uv run --project packages/python --no-sync python -m mypy --strict tools schema
@@ -169,6 +169,8 @@ jobs:
             '.github/actions/**/*.yaml' '.github/workflows/*.yaml' \
             .github/renovate.json .prettierrc.json \
             package.json pnpm-workspace.yaml eslint.config.mjs \
+            'tools/docs/*.mjs' 'tools/docs/src/*.{ts,css}' \
+            'examples/node/*.mjs' examples/browser-upload/upload.html \
             'packages/*/*.json' 'examples/**/package.json' 'examples/**/tsconfig.json' \
             'tests/sdk/node/*.json' tests/sdk/node/pnpm-workspace.yaml \
             packages/node/src packages/node/tests \
@@ -178,8 +180,12 @@ jobs:
       - name: Check Markdown formatting with Prettier
         run: |
           pnpm exec prettier --check \
-            '*.md' 'docs/**/*.md' 'crates/*/README.md' 'packages/*/README.md' \
+            '*.md' '.github/*.md' 'docs/**/*.md' \
+            'crates/*/README.md' 'packages/*/README.md' \
             'examples/**/README.md' 'vendor/**/*.md'
+
+      - name: Build the documentation
+        run: pnpm docs:build
 
       - name: Verify clean working tree
         run: |
@@ -336,7 +342,7 @@ jobs:
       - name: Check C and C++ consumers
         if: runner.os != 'Windows'
         run: |
-          for source in tests/ffi/*.c; do
+          for source in tests/ffi/*.c examples/c/store_info.c; do
             cc -std=c11 -Wall -Wextra -Werror -pthread -fsyntax-only \
               -I crates/mikrio-ffi/include "$source"
           done
@@ -379,6 +385,34 @@ jobs:
           fi
           uv run --project packages/python --no-sync python -m tools.build_release native \
             --target "$RELEASE_TARGET" "${consumers[@]}"
+
+      - name: Run documentation examples against the built packages
+        if: matrix.target == 'macos-arm64'
+        run: |
+          uv sync --project tests/sdk/python --locked --no-build
+          python="$PWD/tests/sdk/python/.venv/bin/python"
+          uv pip install --python "$python" --no-deps --no-index dist/*.whl
+
+          version=$(python3 -m tools.version show)
+          work="$RUNNER_TEMP/docs-examples"
+          mkdir -p "$work/python" "$work/node"
+          cp examples/python/*.py "$work/python/"
+          cp examples/node/store-note.mjs "$work/node/"
+          npm install --prefix "$work/node" --ignore-scripts --offline --no-audit --no-fund --omit=optional \
+            "$PWD/dist/mikrio-node-$version.tgz" "$PWD/dist/mikrio-node-darwin-arm64-$version.tgz"
+
+          cd "$work/python"
+          "$python" write_object.py
+          test "$("$python" read_object.py)" = "Hello from mikrio!"
+          "$python" -m unittest -v test_upload
+          "$python" create_once.py
+          "$python" stream_file.py stream_file.py stream-copy.txt
+          cmp stream_file.py stream-copy.txt
+          "$python" -c "from pathlib import Path; Path('export.bin').write_bytes(bytes(6 * 1024 * 1024))"
+          test "$("$python" upload_multipart.py)" = "Uploaded 6291456 bytes"
+
+          cd "$work/node"
+          test "$(node store-note.mjs)" = "Hello from mikrio!"
 
       - name: Build and test native distributions with manylinux
         if: runner.os == 'Linux'

@@ -1,0 +1,31 @@
+---
+const { title, description } = Astro.locals.starlightRoute.entry.data;
+---
+
+<div class="overview-hero">
+  <div class="overview-intro">
+    <h1 id="_top" data-page-title>{title}</h1>
+    <p>{description}</p>
+  </div>
+  <figure
+    class="object-sample"
+    aria-label="Example object from the Python quickstart"
+  >
+    <div class="object-sheet">
+      <dl>
+        <div class="object-bucket">
+          <dt>Bucket</dt>
+          <dd>notes</dd>
+        </div>
+        <div class="object-key">
+          <dt>Key</dt>
+          <dd>hello.txt</dd>
+        </div>
+        <div class="object-body">
+          <dt>Body</dt>
+          <dd>Hello from mikrio!</dd>
+        </div>
+      </dl>
+    </div>
+  </figure>
+</div>

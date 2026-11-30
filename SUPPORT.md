@@ -1,3 +1,9 @@
+---
+description:
+  Check supported platforms, runtimes, and filesystems, and learn what to
+  include in a bug report.
+---
+
 # Support
 
 Report reproducible bugs at

@@ -51,7 +51,7 @@ architecture.
 Keep `mikrio.node`, `{target["runtime"]}`, and `mikrio-sqlite-runtime.json`
 together. No install script or local compiler is required.
 
-See the [project documentation](https://github.com/meltyshev/mikrio) for the
+See the [project documentation](https://meltyshev.github.io/mikrio/) for the
 API, supported platforms, and deployment requirements.
 
 Licensed under Apache-2.0. Native dependencies have separate bundled notices.

@@ -1,3 +1,9 @@
+---
+description:
+  Open and close stores, listeners, and response bodies in Rust, Python,
+  Node.js, and C. Handle cancellation and storage errors.
+---
+
 # API and ownership
 
 Rust, Python, Node.js, and C use the same storage engine. The native APIs
