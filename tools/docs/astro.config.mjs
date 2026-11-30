@@ -15,6 +15,18 @@ export default defineConfig({
       description:
         "Embedded object storage with an optional local S3 endpoint.",
       favicon: "/mark.svg",
+      head: [
+        {
+          tag: "script",
+          attrs: {
+            type: "module",
+            src: "https://static.cloudflareinsights.com/beacon.min.js",
+            "data-cf-beacon": JSON.stringify({
+              token: "5892f5e9c6a740c79613a11c10b1af11",
+            }),
+          },
+        },
+      ],
       customCss: ["./src/docs.css"],
       components: {
         SiteTitle: "./src/components/SiteTitle.astro",
