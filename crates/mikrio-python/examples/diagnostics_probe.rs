@@ -107,8 +107,8 @@ struct Event {
     age_ms: u64,
 }
 
-#[pymodule(gil_used = true)]
-fn _mikrio_diagnostics_probe(module: &Bound<'_, PyModule>) -> PyResult<()> {
+#[pymodule(name = "_mikrio_diagnostics_probe", gil_used = true)]
+fn diagnostics_probe(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<DiagnosticProbe>()?;
     module.add_class::<Event>()?;
 

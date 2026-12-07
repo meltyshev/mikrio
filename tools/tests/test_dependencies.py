@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime
 import unittest
 from typing import Any
+from unittest.mock import patch
 
 from tools import dependencies
 
@@ -38,6 +39,57 @@ class DependencyTests(unittest.TestCase):
             with self.subTest(field=field, value=value):
                 with self.assertRaisesRegex(ValueError, message):
                     dependencies.check_release(package, changed_release, now)
+
+    def test_release_age_exception_applies_only_to_the_reviewed_archive(self) -> None:
+        package = dependencies.CargoPackage("example", "1.2.3", "a" * 64)
+        published = datetime.datetime(2020, 1, 1, tzinfo=datetime.UTC)
+        now = published + datetime.timedelta(hours=1)
+        expires = published + datetime.timedelta(hours=2)
+        release = {
+            "num": package.version,
+            "checksum": package.checksum,
+            "yanked": False,
+            "created_at": published.isoformat(),
+        }
+
+        with patch.dict(dependencies.RELEASE_AGE_EXCEPTIONS, {package: expires}):
+            with patch("builtins.print") as report:
+                dependencies.check_release(package, release, now)
+                dependencies.check_release(
+                    package, release, published + dependencies.MINIMUM_RELEASE_AGE
+                )
+                report.assert_called_once_with(
+                    f"example@1.2.3: using release-age exception until {expires.isoformat()}"
+                )
+
+            for other in (
+                dependencies.CargoPackage("other", package.version, package.checksum),
+                dependencies.CargoPackage(package.name, "1.2.4", package.checksum),
+                dependencies.CargoPackage(package.name, package.version, "b" * 64),
+            ):
+                with (
+                    self.subTest(other=other),
+                    self.assertRaisesRegex(ValueError, "less than 72 hours"),
+                ):
+                    dependencies.check_release(
+                        other,
+                        {**release, "num": other.version, "checksum": other.checksum},
+                        now,
+                    )
+
+            for changed, when, message in (
+                ({"checksum": "b" * 64}, now, "registry checksum mismatch"),
+                ({"num": "1.2.4"}, now, "wrong registry version"),
+                ({"yanked": True}, now, "yanked release"),
+                ({"created_at": "2020-01-01"}, now, "missing publication timezone"),
+                ({"created_at": expires.isoformat()}, now, "less than 72 hours"),
+                ({}, expires, "less than 72 hours"),
+            ):
+                with (
+                    self.subTest(changed=changed, when=when),
+                    self.assertRaisesRegex(ValueError, message),
+                ):
+                    dependencies.check_release(package, {**release, **changed}, when)
 
 
 if __name__ == "__main__":

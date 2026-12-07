@@ -2694,8 +2694,8 @@ fn host_error(error: &HostError) -> PyErr {
     }
 }
 
-#[pymodule(gil_used = true)]
-fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
+#[pymodule(name = "_native", gil_used = true)]
+fn native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<Store>()?;
     listing::register(module)?;
     deletion::register(module)?;

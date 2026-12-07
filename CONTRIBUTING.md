@@ -74,8 +74,10 @@ lockfiles.
 Keep Cargo, pnpm, and uv lockfiles current and use locked installations. Review
 licenses, advisories, sources, build scripts, and executable hooks before
 changing the graph. Wait at least 72 hours before adopting a third-party
-release; an urgent security exception must identify the exact version, advisory,
-and validation. Do not enable arbitrary npm install scripts.
+release. An urgent security exception must identify the exact version, advisory,
+and validation. For Rust, record the reviewed archive and its UTC expiry in
+`RELEASE_AGE_EXCEPTIONS` in `tools/dependencies.py`. Remove the entry after it
+expires. Do not enable arbitrary npm install scripts.
 
 Pin project-owned Rust, JavaScript, and Python dependencies to exact versions,
 including build and development tools. Keep runtime support ranges separate from

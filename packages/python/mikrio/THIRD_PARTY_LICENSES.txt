@@ -243,7 +243,7 @@ THE SOFTWARE.
 
 
 ========================================================================
-arc-swap 1.9.4: MIT OR Apache-2.0
+arc-swap 1.9.5: MIT OR Apache-2.0
 
 
 --- LICENSE-APACHE ---
@@ -481,7 +481,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ========================================================================
-arrayvec 0.7.8: MIT OR Apache-2.0
+arrayvec 0.7.9: MIT OR Apache-2.0
 
 
 --- LICENSE-APACHE ---
@@ -1985,7 +1985,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ========================================================================
-bytes 1.12.1: MIT
+bytes 1.12.2: MIT
 
 
 --- LICENSE ---
@@ -2018,7 +2018,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ========================================================================
-bytestring 1.5.1: MIT OR Apache-2.0
+bytestring 1.6.1: MIT OR Apache-2.0
 
 
 --- LICENSE-APACHE ---
@@ -2256,7 +2256,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ========================================================================
-cc 1.11.1: MIT OR Apache-2.0
+cc 1.13.0: MIT OR Apache-2.0
 
 
 --- LICENSE-APACHE ---
@@ -2971,7 +2971,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ========================================================================
-const-oid 0.10.2: Apache-2.0 OR MIT
+const-oid 0.10.3: Apache-2.0 OR MIT
 
 
 --- LICENSE-APACHE ---
@@ -5577,7 +5577,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ========================================================================
-errno 0.3.14: MIT OR Apache-2.0
+errno 0.3.15: MIT OR Apache-2.0
 
 
 --- LICENSE-APACHE ---
@@ -6281,7 +6281,7 @@ SOFTWARE.
 
 
 ========================================================================
-find-msvc-tools 0.1.15: MIT OR Apache-2.0
+find-msvc-tools 0.1.17: MIT OR Apache-2.0
 
 
 --- LICENSE-APACHE ---
@@ -8968,7 +8968,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ========================================================================
-h2 0.4.20: MIT
+h2 0.4.21: MIT
 
 
 --- LICENSE ---
@@ -9001,7 +9001,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ========================================================================
-hashbrown 0.17.1: MIT OR Apache-2.0
+hashbrown 0.17.2: MIT OR Apache-2.0
 
 
 --- LICENSE-APACHE ---
@@ -9979,7 +9979,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ========================================================================
-http 1.5.0: MIT OR Apache-2.0
+http 1.6.0: MIT OR Apache-2.0
 
 
 --- LICENSE-APACHE ---
@@ -12078,7 +12078,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ========================================================================
-itoa 1.0.18: MIT OR Apache-2.0
+itoa 1.0.19: MIT OR Apache-2.0
 
 
 --- LICENSE-APACHE ---
@@ -12289,7 +12289,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ========================================================================
-jiff 0.2.41: Unlicense OR MIT
+jiff 0.2.46: Unlicense OR MIT
 
 
 --- COPYING ---
@@ -12325,7 +12325,7 @@ THE SOFTWARE.
 
 
 ========================================================================
-jiff-core 0.1.4: Unlicense OR MIT
+jiff-core 0.1.8: Unlicense OR MIT
 
 
 --- COPYING ---
@@ -12361,7 +12361,7 @@ THE SOFTWARE.
 
 
 ========================================================================
-jiff-tzdb 0.1.9: Unlicense OR MIT
+jiff-tzdb 0.1.10: Unlicense OR MIT
 
 
 --- COPYING ---
@@ -13559,7 +13559,7 @@ THE SOFTWARE.
 
 
 ========================================================================
-mikrio-s3s 0.17.0-mikrio.2: Apache-2.0
+mikrio-s3s 0.17.0-mikrio.3: Apache-2.0
 
 
 --- LICENSE ---
@@ -14212,7 +14212,7 @@ THE SOFTWARE.
 
 
 ========================================================================
-mio 1.2.4: MIT
+mio 1.2.5: MIT
 
 
 --- LICENSE ---
@@ -15299,7 +15299,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
 ========================================================================
-pin-project-lite 0.2.17: Apache-2.0 OR MIT
+pin-project-lite 0.2.19: Apache-2.0 OR MIT
 
 
 --- LICENSE-APACHE ---
@@ -17775,7 +17775,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ========================================================================
-regex 1.13.1: MIT OR Apache-2.0
+regex 1.13.2: MIT OR Apache-2.0
 
 
 --- LICENSE-APACHE ---
@@ -18013,7 +18013,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ========================================================================
-regex-automata 0.4.18: MIT OR Apache-2.0
+regex-automata 0.4.19: MIT OR Apache-2.0
 
 
 --- LICENSE-APACHE ---
@@ -18251,7 +18251,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ========================================================================
-regex-syntax 0.8.11: MIT OR Apache-2.0
+regex-syntax 0.8.12: MIT OR Apache-2.0
 
 
 --- LICENSE-APACHE ---
@@ -20694,7 +20694,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ========================================================================
-serde_json 1.0.154: MIT OR Apache-2.0
+serde_json 1.0.157: MIT OR Apache-2.0
 
 
 --- LICENSE-APACHE ---
@@ -21359,7 +21359,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ========================================================================
-sha2 0.11.1: MIT OR Apache-2.0
+sha2 0.11.3: MIT OR Apache-2.0
 
 
 --- LICENSE-APACHE ---
@@ -22127,7 +22127,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ========================================================================
-smallvec 1.16.5: MIT OR Apache-2.0
+smallvec 1.16.6: MIT OR Apache-2.0
 
 
 --- LICENSE-APACHE ---
@@ -23144,7 +23144,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ========================================================================
-syn 3.0.9: MIT OR Apache-2.0
+syn 3.0.10: MIT OR Apache-2.0
 
 
 --- LICENSE-APACHE ---
@@ -23555,7 +23555,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 
 ========================================================================
-target-lexicon 0.13.5: Apache-2.0 WITH LLVM-exception
+target-lexicon 0.13.6: Apache-2.0 WITH LLVM-exception
 
 
 --- LICENSE ---
@@ -27448,7 +27448,7 @@ ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation a
 
 
 ========================================================================
-xxhash-rust 0.8.19: BSL-1.0
+xxhash-rust 0.8.21: BSL-1.0
 
 
 --- LICENSE ---
@@ -27695,7 +27695,7 @@ ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation a
 
 
 ========================================================================
-zeroize 1.9.1: Apache-2.0 OR MIT
+zeroize 1.9.2: Apache-2.0 OR MIT
 
 
 --- LICENSE-APACHE ---

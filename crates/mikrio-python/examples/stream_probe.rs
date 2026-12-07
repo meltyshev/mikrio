@@ -240,8 +240,8 @@ fn host_error(error: &HostError) -> PyErr {
     PyRuntimeError::new_err(error.to_string())
 }
 
-#[pymodule(gil_used = true)]
-fn _mikrio_stream_probe(module: &Bound<'_, PyModule>) -> PyResult<()> {
+#[pymodule(name = "_mikrio_stream_probe", gil_used = true)]
+fn stream_probe(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<StreamProbe>()?;
     module.add_class::<Reservation>()?;
     module.add("ProbeError", module.py().get_type::<ProbeError>())?;

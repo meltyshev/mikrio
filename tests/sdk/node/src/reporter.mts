@@ -18,20 +18,22 @@ export default async function* reporter(
       continue;
     }
 
-    yield JSON.stringify(event, (_key: string, value: unknown): unknown => {
-      if (value instanceof Error) {
-        return {
-          name: value.name,
-          message: value.message,
-          stack: value.stack,
-          cause: value.cause,
-          errors: "errors" in value ? value.errors : undefined,
-          error: "error" in value ? value.error : undefined,
-          suppressed: "suppressed" in value ? value.suppressed : undefined,
-        };
-      }
+    yield (
+      JSON.stringify(event, (_key: string, value: unknown): unknown => {
+        if (value instanceof Error) {
+          return {
+            name: value.name,
+            message: value.message,
+            stack: value.stack,
+            cause: value.cause,
+            errors: "errors" in value ? value.errors : undefined,
+            error: "error" in value ? value.error : undefined,
+            suppressed: "suppressed" in value ? value.suppressed : undefined,
+          };
+        }
 
-      return value;
-    }) + "\n";
+        return value;
+      }) + "\n"
+    );
   }
 }

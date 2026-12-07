@@ -10,7 +10,8 @@ texts, upstream manifests, and upstream source attribution are retained.
   dependency.
 - **`mikrio-s3s`** (s3s 0.17.0): Strict request/signature interpretation,
   complete body framing, configuration XML validation, POST/copy/part-read
-  integration, request identifiers, and maintained dependency edges.
+  integration, task-local request identifiers with Tokio runtime support, and
+  maintained dependency edges.
 - **`mikrio-s3s-multipart`** (s3s-multipart 0.17.0): Bound streamed
   form-envelope parsing and validate the form tail.
 - **`mikrio-libsqlite3-sys`** (libsqlite3-sys 0.39.1): Build one shared bundled

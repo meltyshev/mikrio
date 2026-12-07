@@ -298,86 +298,22 @@ def run_attachment_tests(
     with tempfile.TemporaryDirectory(prefix="mikrio-attachments-") as temporary:
         directory = Path(temporary).resolve() / "consumer"
         env = environment()
-        directory.mkdir()
-        example = ROOT / "examples/node/attachments"
-        manifest = json.loads((example / "package.json").read_text(encoding="utf-8"))
-        manifest.pop("devDependencies", None)
-
-        (directory / "package.json").write_text(
-            json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n"
-        )
-
-        # Preserve the exact SDK graph without a new registry resolution.
-        script = """
-const fs = require('node:fs');
-const yaml = require(process.argv[1]);
-const documents = yaml.parseAllDocuments(fs.readFileSync(process.argv[2], 'utf8'));
-
-if (documents.some(document => document.errors.length)) {
-  throw Error('invalid workspace lock');
-}
-
-console.log(JSON.stringify(
-  documents.map(document => document.toJS())
-    .filter(document => document.importers?.['examples/node/attachments'])
-));
-"""
-
-        documents = json.loads(
-            subprocess.check_output(
-                [
-                    node,
-                    "-e",
-                    script,
-                    str(ROOT / "node_modules/yaml"),
-                    str(ROOT / "pnpm-lock.yaml"),
-                ],
-                encoding="utf-8",
-            )
-        )
-
-        if len(documents) != 1:
-            raise ValueError("missing or ambiguous attachment lock importer")
-
-        locked = documents[0]
-        dependencies = locked["importers"]["examples/node/attachments"]["dependencies"]
-
-        locked_dependencies = {
-            name: value["specifier"] for name, value in dependencies.items()
-        }
-
-        if locked_dependencies != manifest["dependencies"]:
-            raise ValueError("attachment manifest differs from the locked dependencies")
-
-        locked["importers"] = {".": {"dependencies": dependencies}}
-
-        (directory / "pnpm-lock.yaml").write_text(
-            json.dumps(locked, indent=2) + "\n", encoding="utf-8", newline="\n"
-        )
-
-        config = (ROOT / "pnpm-workspace.yaml").read_text(encoding="utf-8")
-
-        (directory / "pnpm-workspace.yaml").write_text(
-            "packages: []\n\n" + config[config.index("# Native archives") :],
-            encoding="utf-8",
-            newline="\n",
-        )
 
         run(
             [
                 pnpm,
-                "install",
+                "--filter",
+                "@mikrio/attachments-example",
+                "--fail-if-no-match",
+                "deploy",
+                "--prod",
                 "--offline",
                 "--frozen-lockfile",
                 "--ignore-scripts",
                 "--no-runtime",
-                "--store-dir",
-                str(ROOT / ".cache/pnpm-store"),
-                "--state-dir",
-                str(ROOT / ".cache/pnpm-state"),
-                "--config.cache-dir=" + str(ROOT / ".cache/pnpm-cache"),
+                str(directory),
             ],
-            directory,
+            ROOT,
             env,
         )
 
@@ -409,36 +345,21 @@ console.log(JSON.stringify(
                         Path(unpacked) / "package", destination, dirs_exist_ok=True
                     )
 
-        for name in ("src", "tests"):
-            shutil.copytree(example / name, directory / name)
-
-        config_data = json.loads(
-            (example / "tsconfig.json").read_text(encoding="utf-8")
-        )
-
-        config_data["compilerOptions"]["typeRoots"] = [
-            str(ROOT / "node_modules/@types")
-        ]
-
-        (directory / "tsconfig.json").write_text(
-            json.dumps(config_data, indent=2) + "\n", encoding="utf-8", newline="\n"
-        )
-
         run(
             [
                 node,
                 str(ROOT / "node_modules/typescript-compiler/bin/tsc"),
                 "-p",
                 "tsconfig.json",
+                "--typeRoots",
+                str(ROOT / "node_modules/@types"),
             ],
             directory,
             env,
         )
 
-        shutil.copytree(example / "public", directory / "public")
-
         shutil.copy2(
-            example / "tests/sdk-listener-policy.json",
+            directory / "tests/sdk-listener-policy.json",
             directory / "dist/tests/sdk-listener-policy.json",
         )
 

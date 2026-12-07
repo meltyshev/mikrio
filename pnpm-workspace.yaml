@@ -10,11 +10,6 @@ ignoredOptionalDependencies:
   - "@mikrio/node-linux-x64-gnu"
   - "@mikrio/node-win32-x64-msvc"
 
-# The three lint consumers use the retained match/Minimatch API. Remove this
-# security override when their declared ranges select the reviewed fixed line.
-overrides:
-  "minimatch@10.2.6": "11.0.5"
-
 minimumReleaseAge: 4320
 minimumReleaseAgeIgnoreMissingTime: false
 minimumReleaseAgeStrict: true

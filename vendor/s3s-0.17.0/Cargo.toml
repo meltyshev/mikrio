@@ -3,7 +3,7 @@
 edition = "2024"
 rust-version = "1.96.0"
 name = "mikrio-s3s"
-version = "0.17.0-mikrio.2"
+version = "0.17.0-mikrio.3"
 exclude = ["Cargo.toml.orig"]
 build = false
 autolib = false
@@ -221,7 +221,7 @@ features = [
 
 [dependencies.tokio]
 version = "1.52.3"
-features = ["time"]
+features = ["rt", "time"]
 
 [dependencies.tower]
 version = "0.5.3"

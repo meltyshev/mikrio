@@ -26,6 +26,17 @@ class CargoPackage:
     checksum: str
 
 
+RELEASE_AGE_EXCEPTIONS: dict[CargoPackage, datetime.datetime] = {
+    # Fixes RUSTSEC-2026-0649 and RUSTSEC-2026-0650. The build script generates
+    # private Rust modules in OUT_DIR. Both locks match the archive and pass cargo-deny.
+    CargoPackage(
+        "serde_json",
+        "1.0.157",
+        "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc",
+    ): datetime.datetime.fromisoformat("2026-12-10T03:08:15.108030+00:00"),
+}
+
+
 def check(root: Path) -> None:
     """Check both lockfiles without downloading or executing dependency code."""
     packages: set[CargoPackage] = set()
@@ -67,7 +78,7 @@ def verify_registry_release(package: CargoPackage) -> None:
 def check_release(
     package: CargoPackage, release: dict[str, Any], now: datetime.datetime
 ) -> None:
-    """Reject a mismatched, yanked, undated or insufficiently aged archive."""
+    """Verify archive integrity, publication time and the minimum release age."""
     label = f"{package.name}@{package.version}"
 
     if release["num"] != package.version:
@@ -87,7 +98,12 @@ def check_release(
         raise ValueError(f"{label}: missing publication timezone")
 
     if now - published < MINIMUM_RELEASE_AGE:
-        raise ValueError(f"{label}: published less than 72 hours ago")
+        expires = RELEASE_AGE_EXCEPTIONS.get(package)
+
+        if expires is None or not published <= now < expires:
+            raise ValueError(f"{label}: published less than 72 hours ago")
+
+        print(f"{label}: using release-age exception until {expires.isoformat()}")
 
 
 if __name__ == "__main__":

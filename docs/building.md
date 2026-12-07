@@ -7,8 +7,9 @@ description:
 # Building and testing
 
 Run commands from the repository root. Use the Rust toolchain in
-`rust-toolchain.toml`, Python from `.python-version`, Node.js 26.13.0 for
-contributor tooling, pnpm 12.18.0, and uv 0.13.7. Python build and development
+`rust-toolchain.toml`, Python from `.python-version`, and Node.js from
+`.node-version`. The root `package.json` pins pnpm, and
+`packages/python/pyproject.toml` pins uv. Python build and development
 dependencies are locked in `packages/python/uv.lock`. A C compiler and the
 platform SDK are required for native builds. End users of wheels and native npm
 packages do not need Rust.
@@ -78,6 +79,8 @@ cargo clippy -p mikrio --no-default-features --locked \
   --all-targets -- -D warnings
 cargo test --workspace --locked -- --test-threads=1
 cargo test -p mikrio --no-default-features --locked -- --test-threads=1
+RUSTFLAGS="--cfg fuzzing" cargo check \
+  --manifest-path fuzz/Cargo.toml --locked --bins
 RUSTDOCFLAGS="-D warnings" cargo doc -p mikrio --locked --no-deps
 RUSTDOCFLAGS="-D warnings" cargo doc -p mikrio \
   --no-default-features --locked --no-deps
@@ -97,12 +100,14 @@ they are not ordinary standalone tests. The default test command does not cover
 power loss, full-capacity workloads, or every supported platform.
 
 `CARGO_INCREMENTAL=0` and `CARGO_PROFILE_DEV_DEBUG=0` reduce development disk
-use. Parser fuzz targets and seed inputs live in `fuzz/`; ordinary CI does not
-run fuzzing.
+use. CI type-checks the parser fuzz targets in `fuzz/fuzz_targets/`. Seed inputs
+for fuzz runs live in `fuzz/corpus/`.
 
 ## Python, TypeScript, and Markdown checks
 
-Using the Python environment created above:
+The `typescript-compiler` alias runs TypeScript 7 for builds and type checks.
+The lint toolchain uses TypeScript 6 to satisfy the `typescript-eslint` peer
+dependency.
 
 ```sh
 uv run --project packages/python --no-sync python -m ruff check \
@@ -110,11 +115,13 @@ uv run --project packages/python --no-sync python -m ruff check \
 uv run --project packages/python --no-sync python -m ruff format --check \
   tools schema packages/python examples/python examples/browser-upload tests
 uv run --project packages/python --no-sync python -m mypy --strict tools schema
+pnpm --dir tests/sdk/node install --frozen-lockfile
 node node_modules/typescript-compiler/bin/tsc -p packages/node/tsconfig.json
 node node_modules/typescript-compiler/bin/tsc \
   -p packages/node/tsconfig.test.json --noEmit
 node node_modules/typescript-compiler/bin/tsc \
   -p examples/node/attachments/tsconfig.json --noEmit
+node node_modules/typescript-compiler/bin/tsc -p tests/sdk/node/tsconfig.json
 pnpm exec eslint \
   packages/node/src packages/node/tests \
   examples/node/attachments/src examples/node/attachments/tests \
@@ -135,10 +142,6 @@ pnpm exec prettier --check \
   'crates/*/README.md' 'packages/*/README.md' \
   'examples/**/README.md' 'vendor/**/*.md'
 ```
-
-TypeScript 7 compiles the packages. The separate TypeScript 6 dependency
-supports the selected typed ESLint parser; the compiler executable is named
-explicitly to avoid selecting the parser's compiler version by accident.
 
 ## Native distributions
 
@@ -259,12 +262,13 @@ node --test \
   tests/sdk/node/dist/transfer-sources.test.mjs
 ```
 
-With Go 1.27.3 installed, add `--go go` to the listener command for the locked
-Go SDK suite, or to `tools.test_ffi` for the independent cgo consumer. Go
-integration tests supplement the supported language packages; mikrio has no Go
-registry package. The SDK module uses `go.mod` and `go.sum` with read-only
-resolution. CI runs both Go integrations with the exact module toolchain and
-`GOTOOLCHAIN=local`, which prevents automatic toolchain replacement.
+With the Go version from `tests/sdk/go/go.mod` installed, add `--go go` to the
+listener command for the locked Go SDK suite, or to `tools.test_ffi` for the
+independent cgo consumer. Go integration tests supplement the supported language
+packages; mikrio has no Go registry package. The SDK module uses `go.mod` and
+`go.sum` with read-only resolution. CI runs both Go integrations with the exact
+module toolchain and `GOTOOLCHAIN=local`, which prevents automatic toolchain
+replacement.
 
 ## Deploying Rust applications
 

@@ -58,5 +58,25 @@
     "path": "vendor/licenses/napi-f89400d99b136c5c8a27818654b91256832b5bd6.txt",
     "sha256": "3f1ce66533302df3a32edbfdfc0b78f0dd34659e4c1f5817162e5ea3c2297215",
     "source": "https://raw.githubusercontent.com/napi-rs/napi-rs/f89400d99b136c5c8a27818654b91256832b5bd6/LICENSE"
+  },
+  "napi@3.16.3": {
+    "path": "vendor/licenses/napi-7c3a64925749715400e29d51c36395a9d4ed3783.txt",
+    "sha256": "3f1ce66533302df3a32edbfdfc0b78f0dd34659e4c1f5817162e5ea3c2297215",
+    "source": "https://raw.githubusercontent.com/napi-rs/napi-rs/7c3a64925749715400e29d51c36395a9d4ed3783/LICENSE"
+  },
+  "napi-build@2.7.0": {
+    "path": "vendor/licenses/napi-7c3a64925749715400e29d51c36395a9d4ed3783.txt",
+    "sha256": "3f1ce66533302df3a32edbfdfc0b78f0dd34659e4c1f5817162e5ea3c2297215",
+    "source": "https://raw.githubusercontent.com/napi-rs/napi-rs/7c3a64925749715400e29d51c36395a9d4ed3783/LICENSE"
+  },
+  "napi-derive@3.7.2": {
+    "path": "vendor/licenses/napi-7c3a64925749715400e29d51c36395a9d4ed3783.txt",
+    "sha256": "3f1ce66533302df3a32edbfdfc0b78f0dd34659e4c1f5817162e5ea3c2297215",
+    "source": "https://raw.githubusercontent.com/napi-rs/napi-rs/7c3a64925749715400e29d51c36395a9d4ed3783/LICENSE"
+  },
+  "napi-derive-backend@8.0.0": {
+    "path": "vendor/licenses/napi-7c3a64925749715400e29d51c36395a9d4ed3783.txt",
+    "sha256": "3f1ce66533302df3a32edbfdfc0b78f0dd34659e4c1f5817162e5ea3c2297215",
+    "source": "https://raw.githubusercontent.com/napi-rs/napi-rs/7c3a64925749715400e29d51c36395a9d4ed3783/LICENSE"
   }
 }
