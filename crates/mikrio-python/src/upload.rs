@@ -122,10 +122,13 @@ impl<'py> Source<'py> {
         }
     }
 
-    fn finalize(&self) -> PyResult<()> {
-        let Producer::Iterator(iterator) = &self.producer else {
+    fn finalize(self) -> PyResult<()> {
+        let Producer::Iterator(iterator) = self.producer else {
             return Ok(());
         };
+
+        // Release the view before the iterator's cleanup can resize its buffer.
+        drop(self.chunk);
 
         match iterator.getattr("close") {
             Ok(close) => {

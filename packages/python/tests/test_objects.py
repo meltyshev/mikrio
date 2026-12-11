@@ -983,6 +983,27 @@ class ObjectTests(unittest.TestCase):
                 body.read_all(max_bytes=800_000), b"a" * 400_000 + b"b" * 400_000
             )
 
+    def test_failed_upload_releases_chunk_before_closing_iterator(self) -> None:
+        chunk = bytearray(b"ab")
+
+        def chunks() -> Iterator[bytearray]:
+            try:
+                yield chunk
+            finally:
+                chunk.clear()
+
+        source = chunks()
+
+        with self.assertRaises(StorageError) as failed:
+            self.store.put_object(
+                bucket="bucket", key="key", body=source, content_length=1
+            )
+
+        self.assertEqual(failed.exception.code, "IncompleteBody")
+        self.assertEqual(failed.exception.mutation_outcome, "NotCommitted")
+        self.assertIsNone(failed.exception.__context__)
+        self.assertEqual(chunk, bytearray())
+
     def test_producer_failure_preserves_original_cause_and_predecessor(self) -> None:
         cause = ValueError("controlled producer failure")
         finalized = False
