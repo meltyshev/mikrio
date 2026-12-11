@@ -119,6 +119,46 @@ await test("objects: batch deletion preserves duplicate conditions quiet errors 
   assert.equal(output.errors[0]?.key, "same");
 });
 
+await test("objects: batch deletion reads each input once and uses indexed entries", async (context) => {
+  const { store } = await fixture(context);
+  const batch = [{ key: "remove" }];
+  let batchReads = 0;
+  let quietReads = 0;
+
+  for (const key of ["remove", "keep"]) {
+    await store.putObject({ bucket: "bucket", key, body: Uint8Array.of(1) });
+  }
+
+  Object.defineProperty(batch, Symbol.iterator, {
+    get() {
+      assert.fail("batch deletion must not invoke custom iterators");
+    },
+  });
+
+  const output = await store.deleteObjects({
+    bucket: "bucket",
+    get objects() {
+      batchReads++;
+      return batchReads === 1 ? batch : [{ key: "keep" }];
+    },
+    get quiet() {
+      quietReads++;
+      return quietReads > 1;
+    },
+  });
+
+  assert.equal(batchReads, 1);
+  assert.equal(quietReads, 1);
+  assert.deepEqual(output.deleted, [{ key: "remove" }]);
+
+  await assert.rejects(
+    store.headObject({ bucket: "bucket", key: "remove" }),
+    code("NoSuchKey"),
+  );
+
+  await store.headObject({ bucket: "bucket", key: "keep" });
+});
+
 await test("objects: batch cancellation settles indexed progress after an observed commit", async (context) => {
   const { store } = await fixture(context);
 

@@ -12,6 +12,7 @@ import type {
   ListObjectsV2Input,
   ListBucketsInput,
   DeleteObjectsInput,
+  ObjectIdentifier,
 } from "./values.cjs";
 
 export function record(
@@ -52,30 +53,37 @@ export function deleteObjectsInput(value: unknown): DeleteObjectsInput {
     "DeleteObjectsInput",
   );
 
-  if (!Array.isArray(input.objects)) {
+  const batch = input.objects;
+
+  if (!Array.isArray(batch)) {
     throw new TypeError("objects must be an array");
   }
 
-  if (input.objects.length > 1000) {
+  const length = batch.length;
+
+  if (length > 1000) {
     throw new StorageError(
       "InvalidArgument",
       "delete batch exceeds 1000 entries",
     );
   }
 
-  if (input.quiet !== undefined && typeof input.quiet !== "boolean") {
+  const quiet = input.quiet;
+
+  if (quiet !== undefined && typeof quiet !== "boolean") {
     throw new TypeError("quiet must be a boolean");
   }
 
-  return {
-    bucket: string(input.bucket),
-    expectedBucketOwner: optionalString(input.expectedBucketOwner),
-    quiet: input.quiet,
-    objects: Array.from(input.objects, (value: unknown) => {
-      const item = record(value, ["key", "etag"], "ObjectIdentifier");
-      return { key: string(item.key), etag: optionalString(item.etag) };
-    }),
-  };
+  const bucket = string(input.bucket);
+  const expectedBucketOwner = optionalString(input.expectedBucketOwner);
+  const objects: ObjectIdentifier[] = [];
+
+  for (let index = 0; index < length; index++) {
+    const item = record(batch[index], ["key", "etag"], "ObjectIdentifier");
+    objects.push({ key: string(item.key), etag: optionalString(item.etag) });
+  }
+
+  return { bucket, expectedBucketOwner, quiet, objects };
 }
 
 export function listBucketsInput(value: unknown): ListBucketsInput {
