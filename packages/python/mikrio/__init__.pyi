@@ -450,7 +450,7 @@ class Store:
         key: str,
         upload_id: str,
         part_number: int,
-        body: bytes | BinaryReader | Iterable[bytes],
+        body: bytes | BinaryReader | Iterable[bytes | bytearray | memoryview],
         expected_bucket_owner: str | None = None,
         content_length: int | None = None,
         checksum_algorithm: Literal["CRC32", "CRC32C", "CRC64NVME", "SHA1", "SHA256"]

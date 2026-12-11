@@ -65,12 +65,17 @@ class MultipartTests(unittest.TestCase):
                 self.assertFalse(active.is_truncated)
                 self.assertEqual(active.uploads[0].upload_id, created.upload_id)
 
+                def chunks() -> Iterator[bytes | bytearray | memoryview]:
+                    yield bytearray(b"a")
+                    yield b""
+                    yield memoryview(b"bc")
+
                 part = peer.upload_part(
                     bucket="photos",
                     key="object",
                     upload_id=created.upload_id,
                     part_number=7,
-                    body=iter([b"a", b"", b"bc"]),
+                    body=chunks(),
                     content_length=3,
                     checksum_crc32="NSRBwg==",
                 )
