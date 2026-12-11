@@ -84,7 +84,7 @@ impl MetadataDatabase {
             };
 
             loop {
-                let candidates = select(
+                let (candidates, stopped_at_group) = select(
                     transaction,
                     bucket_id,
                     &cursor,
@@ -94,10 +94,6 @@ impl MetadataDatabase {
                     prefix,
                     delimiter,
                 )?;
-
-                if candidates.is_empty() {
-                    return Ok(page);
-                }
 
                 for upload in candidates {
                     let group = common_prefix(&upload.key, prefix, delimiter);
@@ -148,6 +144,11 @@ impl MetadataDatabase {
                     }
 
                     remaining -= 1;
+                }
+
+                // The query includes one lookahead row. Only a group can stop it early.
+                if !stopped_at_group {
+                    return Ok(page);
                 }
             }
         })
@@ -206,7 +207,7 @@ fn select(
     owner: &OwnerInfo,
     prefix: &str,
     delimiter: Option<&str>,
-) -> Result<Vec<ListedUpload>, OperationError> {
+) -> Result<(Vec<ListedUpload>, bool), OperationError> {
     let sql = match (cursor, upper) {
         (Cursor::Inclusive(_), None) => INCLUSIVE,
         (Cursor::Exclusive(_), None) => EXCLUSIVE,
@@ -243,11 +244,11 @@ fn select(
 
         // Resume at the group's successor without reading its descendants.
         if grouped {
-            break;
+            return Ok((uploads, true));
         }
     }
 
-    Ok(uploads)
+    Ok((uploads, false))
 }
 
 fn decode(row: &Row<'_>, owner: &OwnerInfo) -> Result<ListedUpload, OperationError> {

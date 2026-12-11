@@ -81,7 +81,7 @@ impl MetadataDatabase {
             loop {
                 let count = output.contents.len() + output.common_prefixes.len();
 
-                let candidates = select(
+                let (candidates, stopped_at_group) = select(
                     transaction,
                     bucket_id,
                     &cursor,
@@ -90,10 +90,6 @@ impl MetadataDatabase {
                     prefix,
                     delimiter,
                 )?;
-
-                if candidates.is_empty() {
-                    return Ok(output);
-                }
 
                 for object in candidates {
                     let group = common_prefix(&object.key, prefix, delimiter);
@@ -125,6 +121,11 @@ impl MetadataDatabase {
                         cursor = Cursor::Exclusive(object.key.as_bytes().to_vec());
                         output.contents.push(object);
                     }
+                }
+
+                // The query includes one lookahead row. Only a group can stop it early.
+                if !stopped_at_group {
+                    return Ok(output);
                 }
             }
         })
@@ -188,7 +189,7 @@ fn select(
     limit: usize,
     prefix: &str,
     delimiter: Option<&str>,
-) -> Result<Vec<ListedObject>, OperationError> {
+) -> Result<(Vec<ListedObject>, bool), OperationError> {
     let sql = match (cursor, upper) {
         (Cursor::Inclusive(_), None) => INCLUSIVE,
         (Cursor::Exclusive(_), None) => EXCLUSIVE,
@@ -214,11 +215,11 @@ fn select(
         // Stop before stepping through descendants. The next query seeks past
         // this group, while ordinary entries share the current statement run.
         if grouped {
-            break;
+            return Ok((output, true));
         }
     }
 
-    Ok(output)
+    Ok((output, false))
 }
 
 fn decode(row: &Row<'_>) -> Result<ListedObject, OperationError> {

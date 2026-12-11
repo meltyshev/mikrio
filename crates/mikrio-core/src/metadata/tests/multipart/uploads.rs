@@ -417,27 +417,27 @@ fn flat_delimiter_pages_batch_rows_without_per_upload_queries() -> TestResult {
 
         let first = database.list_multipart_uploads(&Authority::Native, &request)?;
 
-        let (_, after) =
+        let (_, after_first) =
             super::super::super::multipart::uploads::indexed_work(&database.connection)?;
 
         assert_eq!(first.uploads.len(), 64);
         assert_eq!(first.uploads[0].key, "key-0000");
         assert_eq!(first.uploads[63].key, "key-0063");
         assert_eq!(first.common_prefixes, Vec::<String>::new());
-
-        assert!(
-            after - before <= 2,
-            "per-upload SQL queries: {}",
-            after - before
-        );
+        assert_eq!(after_first - before, 1);
 
         let marker = first.next_marker.unwrap();
         request.key_marker = Some(marker.key);
         request.upload_id_marker = marker.upload_id;
         let last = database.list_multipart_uploads(&Authority::Native, &request)?;
+
+        let (_, after_last) =
+            super::super::super::multipart::uploads::indexed_work(&database.connection)?;
+
         assert_eq!(last.uploads.len(), 1);
         assert_eq!(last.uploads[0].key, "key-0064");
         assert!(last.next_marker.is_none());
+        assert_eq!(after_last - after_first, 1);
     }
 
     close(database)?;

@@ -350,25 +350,23 @@ fn flat_delimiter_pages_batch_rows_without_per_object_queries() -> TestResult {
         input.max_keys = ObjectPageSize::new(64)?;
         let (_, before) = crate::metadata::listing::indexed_work(&database.connection)?;
         let first = database.list_objects(&Authority::Native, &input)?;
-        let (_, after) = crate::metadata::listing::indexed_work(&database.connection)?;
+        let (_, after_first) = crate::metadata::listing::indexed_work(&database.connection)?;
 
         assert_eq!(first.contents.len(), 64);
         assert_eq!(first.contents[0].key, keys[0]);
         assert_eq!(first.contents[63].key, keys[63]);
         assert_eq!(first.common_prefixes, Vec::<String>::new());
         assert!(first.next_continuation_token.is_some());
-
-        assert!(
-            after - before <= 2,
-            "per-object SQL queries: {}",
-            after - before
-        );
+        assert_eq!(after_first - before, 1);
 
         input.continuation_token = first.next_continuation_token;
         let last = database.list_objects(&Authority::Native, &input)?;
+        let (_, after_last) = crate::metadata::listing::indexed_work(&database.connection)?;
+
         assert_eq!(last.contents.len(), 1);
         assert_eq!(last.contents[0].key, keys[64]);
         assert!(last.next_continuation_token.is_none());
+        assert_eq!(after_last - after_first, 1);
     }
 
     close(database)?;
