@@ -95,6 +95,12 @@ impl CorsRule {
 }
 
 fn strings(value: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
+    if value.is_instance_of::<PyString>() {
+        return Err(pyo3::exceptions::PyTypeError::new_err(
+            "expected an iterable of strings, excluding str",
+        ));
+    }
+
     let mut result = Vec::new();
     let mut byte_count = 0_usize;
 

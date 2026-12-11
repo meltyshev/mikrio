@@ -57,9 +57,9 @@ class CorsTests(unittest.TestCase):
         first = CorsRule(
             id="browser-😀",
             allowed_origins=origins,
-            allowed_methods=["GET", "PUT"],
+            allowed_methods=("GET", "PUT"),
             allowed_headers=[],
-            expose_headers=["ETag"],
+            expose_headers=iter(["ETag"]),
             max_age_seconds=0,
         )
 
@@ -151,6 +151,23 @@ class CorsTests(unittest.TestCase):
                 self.assertEqual(missing.exception.code, "NoSuchCORSConfiguration")
 
             self.assert_cors_failures(reopened, "photos", [first], None, "StoreClosed")
+
+    def test_rule_list_fields_reject_plain_strings(self) -> None:
+        with self.assertRaises(TypeError):
+            CorsRule(allowed_origins="https://app.example", allowed_methods=["GET"])
+
+        with self.assertRaises(TypeError):
+            CorsRule(allowed_origins=["*"], allowed_methods="GET")
+
+        with self.assertRaises(TypeError):
+            CorsRule(
+                allowed_origins=["*"], allowed_methods=["GET"], allowed_headers="X-Test"
+            )
+
+        with self.assertRaises(TypeError):
+            CorsRule(
+                allowed_origins=["*"], allowed_methods=["GET"], expose_headers="ETag"
+            )
 
     def test_strict_host_types_and_native_rule_validation(self) -> None:
         for seconds in [-(2**31), -1, 0, 2**31 - 1]:
