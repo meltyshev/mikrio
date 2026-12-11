@@ -24,6 +24,9 @@ mod ranges;
 mod tagging;
 mod transport;
 
+const PAST_DATE: &str = "Thu, 01 Jan 1970 00:00:00 GMT";
+const FUTURE_DATE: &str = "Fri, 31 Dec 9999 23:59:59 GMT";
+
 pub(super) fn with_fixture(scenario: impl FnOnce(&mut Fixture<'_>) -> TestResult) -> TestResult {
     Fixture::run(false, |fixture| {
         fixture.database.execute("UPDATE principals SET policy_generation=randomblob(16), policy_json=?1", [
@@ -586,6 +589,8 @@ fn unimplemented_options_and_ambiguous_pipeline_cannot_change_storage() -> TestR
             ("PUT", "x-amz-server-side-encryption", "AES256"),
             ("PUT", "x-amz-storage-class", "GLACIER"),
             ("HEAD", "x-amz-request-payer", "requester"),
+            ("DELETE", "if-modified-since", FUTURE_DATE),
+            ("DELETE", "if-unmodified-since", PAST_DATE),
             ("DELETE", "x-amz-if-match-size", "5"),
         ] {
             report_case(format_args!(

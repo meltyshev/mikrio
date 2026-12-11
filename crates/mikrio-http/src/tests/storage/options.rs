@@ -64,8 +64,11 @@ fn unsupported_write_semantics_preserve_objects_uploads_and_parts() -> TestResul
             ("part", "PUT", part.as_str(), "replacement", false),
             ("part-copy", "PUT", part.as_str(), "", true),
             ("complete", "POST", upload.as_str(), selection, false),
+            ("abort", "DELETE", upload.as_str(), "", false),
         ] {
             for (name, value, expected, code) in [
+                ("if-modified-since", FUTURE_DATE, 501, "NotImplemented"),
+                ("if-unmodified-since", PAST_DATE, 501, "NotImplemented"),
                 (
                     "x-amz-server-side-encryption",
                     "AES256",
@@ -240,6 +243,11 @@ fn empty_unsupported_headers_cannot_disappear_before_storage_admission() -> Test
         )?;
 
         let cases: &[(&[&str], &[&str], u16)] = &[
+            (
+                &["PUT", "DELETE"],
+                &["if-modified-since", "if-unmodified-since"],
+                501,
+            ),
             (
                 &["PUT"],
                 &[

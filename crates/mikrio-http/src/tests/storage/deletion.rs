@@ -287,6 +287,8 @@ fn batch_deletion_rejects_whole_envelope_faults_before_mutation() -> TestResult 
             "x-amz-request-payer",
             "x-amz-bypass-governance-retention",
             "if-match",
+            "if-modified-since",
+            "if-unmodified-since",
         ] {
             report_case(format_args!("name={name:?}"));
 

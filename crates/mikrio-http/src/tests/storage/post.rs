@@ -91,7 +91,7 @@ fn durable_post_publishes_form_fields_tags_file_checksums_and_reusable_replaceme
 }
 
 #[test]
-fn outer_checksum_assertions_cannot_be_ignored_by_durable_post() -> TestResult {
+fn unsupported_outer_headers_cannot_be_ignored_by_durable_post() -> TestResult {
     with_fixture(|fixture| {
         policy(fixture, ADMIN)?;
 
@@ -109,6 +109,8 @@ fn outer_checksum_assertions_cannot_be_ignored_by_durable_post() -> TestResult {
         let raw = String::from_utf8(form("valid"))?;
 
         for (name, value) in [
+            ("if-modified-since", FUTURE_DATE),
+            ("if-unmodified-since", PAST_DATE),
             ("x-amz-checksum-type", "COMPOSITE"),
             ("x-amz-checksum-crc16", "AAAA"),
             ("x-amz-checksum-crc32", "NSRBwg=="),

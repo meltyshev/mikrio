@@ -98,6 +98,25 @@ impl S3Access for Access {
             return Err(s3_error!(NotImplemented));
         }
 
+        if (cx.headers().contains_key("if-modified-since")
+            || cx.headers().contains_key("if-unmodified-since"))
+            && matches!(
+                cx.s3_op().name(),
+                "PutObject"
+                    | "PostObject"
+                    | "CopyObject"
+                    | "CreateMultipartUpload"
+                    | "UploadPart"
+                    | "UploadPartCopy"
+                    | "CompleteMultipartUpload"
+                    | "AbortMultipartUpload"
+                    | "DeleteObject"
+                    | "DeleteObjects"
+            )
+        {
+            return Err(s3_error!(NotImplemented));
+        }
+
         // Full batches, 10,000 parts and 1,000 escaped lifecycle rules
         // need the bounded 8 MiB configuration envelope.
         let body_limit = if matches!(

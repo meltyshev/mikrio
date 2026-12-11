@@ -47,11 +47,7 @@ fn check_dates(
     if_none_match: Option<&str>,
     outcomes: [u16; 9],
 ) -> TestResult {
-    let dates = [
-        None,
-        Some("Thu, 01 Jan 1970 00:00:00 GMT"),
-        Some("Fri, 31 Dec 9999 23:59:59 GMT"),
-    ];
+    let dates = [None, Some(PAST_DATE), Some(FUTURE_DATE)];
 
     for (column, expected) in outcomes.into_iter().enumerate() {
         let headers: Vec<_> = [
