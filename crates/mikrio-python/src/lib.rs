@@ -11,7 +11,7 @@ use mikrio_embed::{CloseGate, HostError, HostRuntime, Pending, ProcessBound, che
 use pyo3::create_exception;
 use pyo3::exceptions::{PyBaseException, PyException, PyOSError, PyRuntimeError, PyTypeError};
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyDict, PyMapping, PyString};
+use pyo3::types::{PyBool, PyMapping, PyString};
 
 mod access_configuration;
 mod admin;
@@ -2089,7 +2089,7 @@ impl Store {
         content_language: Option<&Bound<'_, PyString>>,
         cache_control: Option<&Bound<'_, PyString>>,
         expires: Option<&Bound<'_, PyAny>>,
-        metadata: Option<&Bound<'_, PyDict>>,
+        metadata: Option<&Bound<'_, PyMapping>>,
         tags: Option<&Bound<'_, PyAny>>,
         checksum_algorithm: Option<&Bound<'_, PyString>>,
         content_md5: Option<&Bound<'_, PyString>>,

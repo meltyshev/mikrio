@@ -867,9 +867,18 @@ class ObjectTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             head.metadata["injected"] = "value"  # type: ignore[index]
 
+        self.store.put_object(
+            bucket="bucket", key="reused", body=b"new", metadata=head.metadata
+        )
+
         self.store.close()
 
         with Store.open(directory=self.root) as reopened:
+            self.assertEqual(
+                reopened.head_object(bucket="bucket", key="reused").metadata,
+                head.metadata,
+            )
+
             output = reopened.get_object(bucket="bucket", key="literal/%2f/雪")
 
             with output.body as body:

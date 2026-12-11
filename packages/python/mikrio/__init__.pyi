@@ -707,7 +707,7 @@ class Store:
         content_language: str | None = None,
         cache_control: str | None = None,
         expires: datetime | None = None,
-        metadata: dict[str, str] | None = None,
+        metadata: Mapping[str, str] | None = None,
         tags: Iterable[Tag] | None = None,
         checksum_algorithm: Literal["CRC32", "CRC32C", "CRC64NVME", "SHA1", "SHA256"]
         | None = None,
