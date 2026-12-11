@@ -190,7 +190,9 @@ async function pump(
   let isProducerCall = true;
 
   try {
-    if (isUint8Array(source)) {
+    const isByteSource = isUint8Array(source);
+
+    if (isByteSource) {
       chunk = byteView(source);
       chunkLength = chunk.byteLength;
     } else {
@@ -212,7 +214,7 @@ async function pump(
           return;
         }
 
-        if (iterator === undefined) {
+        if (isByteSource) {
           request.finish();
           request = undefined;
           producerFinished = true;
@@ -220,6 +222,11 @@ async function pump(
         }
 
         isProducerCall = true;
+
+        if (iterator === undefined) {
+          throw new TypeError("body must return an async iterator");
+        }
+
         const next: unknown = await iterator.next();
 
         if (state.hasSettled) {

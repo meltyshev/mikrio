@@ -795,6 +795,41 @@ await test("objects: uploads read each iterator result field once", async (conte
   assert.equal(valueReads, 1);
 });
 
+await test("objects: a missing async iterator preserves the object and upload part", async (context) => {
+  const { store } = await fixture(context);
+  const object = { bucket: "bucket", key: "key" };
+  const source: AsyncIterable<Uint8Array> = {
+    // @ts-expect-error A JavaScript producer can forget to return its iterator.
+    [Symbol.asyncIterator]: () => undefined,
+  };
+
+  await store.putObject({ ...object, body: Uint8Array.of(9) });
+  await assert.rejects(
+    store.putObject({ ...object, body: source }),
+    code("BodyReadFailed", "NotCommitted"),
+  );
+
+  await using body = (await store.getObject(object)).body;
+  assert.deepEqual(await body.readAll({ maxBytes: 1 }), Buffer.from([9]));
+
+  const { uploadId } = await store.createMultipartUpload(object);
+  const upload = { ...object, uploadId };
+  const part = await store.uploadPart({
+    ...upload,
+    partNumber: 1,
+    body: Uint8Array.of(7),
+  });
+
+  await assert.rejects(
+    store.uploadPart({ ...upload, partNumber: 1, body: source }),
+    code("BodyReadFailed", "NotCommitted"),
+  );
+
+  const page = await store.listParts(upload);
+  assert.equal(page.parts[0]?.etag, part.etag);
+  await store.abortMultipartUpload(upload);
+});
+
 await test("objects: transferring a pending upload buffer preserves the predecessor", async (context) => {
   const { store } = await fixture(context);
   const object = { bucket: "bucket", key: "key" };
