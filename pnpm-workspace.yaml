@@ -10,6 +10,11 @@ ignoredOptionalDependencies:
   - "@mikrio/node-linux-x64-gnu"
   - "@mikrio/node-win32-x64-msvc"
 
+# SVGO and css-select use the same selector API in css-what 8. Remove this
+# security override when both packages accept the fixed version.
+overrides:
+  "css-what@7.0.0": "8.1.0"
+
 minimumReleaseAge: 4320
 minimumReleaseAgeIgnoreMissingTime: false
 minimumReleaseAgeStrict: true
