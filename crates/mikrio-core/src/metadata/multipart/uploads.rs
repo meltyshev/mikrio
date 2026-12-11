@@ -74,7 +74,7 @@ impl MetadataDatabase {
                 .filter(|value| !value.is_empty());
 
             let mut remaining = request.max_uploads.get();
-            let mut last = None;
+            let mut last_was_group = false;
 
             let mut page = UploadPage {
                 uploads: Vec::new(),
@@ -115,9 +115,22 @@ impl MetadataDatabase {
                     }
 
                     if remaining == 0 {
-                        page.next_marker = last;
+                        page.next_marker = if last_was_group {
+                            page.common_prefixes.last().map(|group| UploadMarker {
+                                key: group.clone(),
+                                upload_id: None,
+                            })
+                        } else {
+                            page.uploads.last().map(|upload| UploadMarker {
+                                key: upload.key.clone(),
+                                upload_id: Some(upload.upload_id.to_string()),
+                            })
+                        };
+
                         return Ok(page);
                     }
+
+                    last_was_group = group.is_some();
 
                     if let Some(group) = group {
                         cursor =
@@ -125,21 +138,8 @@ impl MetadataDatabase {
                                 MetadataError::Corrupt("invalid upload delimiter boundary"),
                             )?);
 
-                        last = Some(UploadMarker {
-                            key: group.into(),
-                            upload_id: None,
-                        });
-
                         page.common_prefixes.push(group.into());
                     } else {
-                        let upload_id = upload.upload_id.to_string();
-                        cursor = Cursor::Paired(upload.key.as_bytes().to_vec(), upload_id.clone());
-
-                        last = Some(UploadMarker {
-                            key: upload.key.clone(),
-                            upload_id: Some(upload_id),
-                        });
-
                         page.uploads.push(upload);
                     }
 

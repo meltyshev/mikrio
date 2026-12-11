@@ -139,6 +139,18 @@ fn upload_delimiter_pages_seek_whole_groups_and_continue_after_a_deleted_marker(
 
     let mut request = page();
     request.delimiter = Some("/".into());
+    request.max_uploads = UploadPageSize::new(2)?;
+    let mixed = database.list_multipart_uploads(&Authority::Native, &request)?;
+    assert_eq!(mixed.common_prefixes, ["a/"]);
+    assert_eq!(mixed.uploads.len(), 1);
+    let marker = mixed.next_marker.unwrap();
+    assert_eq!(marker.key, "b");
+
+    assert_eq!(
+        marker.upload_id,
+        Some(mixed.uploads[0].upload_id.to_string())
+    );
+
     request.max_uploads = UploadPageSize::new(1)?;
     let first = database.list_multipart_uploads(&Authority::Native, &request)?;
     assert_eq!(first.common_prefixes, ["a/"]);
@@ -427,6 +439,13 @@ fn flat_delimiter_pages_batch_rows_without_per_upload_queries() -> TestResult {
         assert_eq!(after_first - before, 1);
 
         let marker = first.next_marker.unwrap();
+        assert_eq!(marker.key, first.uploads[63].key);
+
+        assert_eq!(
+            marker.upload_id,
+            Some(first.uploads[63].upload_id.to_string())
+        );
+
         request.key_marker = Some(marker.key);
         request.upload_id_marker = marker.upload_id;
         let last = database.list_multipart_uploads(&Authority::Native, &request)?;
