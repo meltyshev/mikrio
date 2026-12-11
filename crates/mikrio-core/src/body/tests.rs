@@ -158,7 +158,8 @@ fn bounded_reads_release_at_eof_and_keep_eof_distinct_from_close() {
 fn collection_growth_keeps_bytes_exact_and_capacity_within_the_limit() {
     runtime().block_on(async {
         let length = 5 * CHUNK_BYTES + 17;
-        let expected: Vec<_> = (0_u8..=255).cycle().take(length).collect();
+        // Use a period that does not divide the chunk size so each chunk differs.
+        let expected: Vec<_> = (0_u8..251).cycle().take(length).collect();
 
         for limit in [length, length + 23, 16 * CHUNK_BYTES, usize::MAX] {
             let source = Source::new(expected.clone());

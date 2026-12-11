@@ -139,9 +139,12 @@ impl ReadBody {
         }
 
         let mut reading = Reading::new(self)?;
-        let result = reading.body.read_owned(max_bytes.min(CHUNK_BYTES)).await;
-        reading.completed = result.is_ok();
-        result
+        let mut bytes = Vec::new();
+        let length = reading.body.read_into(&mut bytes, max_bytes).await?;
+        reading.completed = true;
+
+        bytes.truncate(length);
+        Ok((length != 0).then_some(bytes))
     }
 
     /// Collect the remaining bytes, checking the bound before extending output.
@@ -152,17 +155,19 @@ impl ReadBody {
     pub async fn read_all(&mut self, max_bytes: usize) -> Result<Vec<u8>, BodyError> {
         let mut reading = Reading::new(self)?;
         let mut output = Vec::new();
+        let mut chunk = Vec::new();
 
         loop {
             let remaining = max_bytes - output.len();
-            let limit = remaining.saturating_add(1).min(CHUNK_BYTES);
+            let limit = remaining.saturating_add(1);
+            let length = reading.body.read_into(&mut chunk, limit).await?;
 
-            let Some(chunk) = reading.body.read_owned(limit).await? else {
+            if length == 0 {
                 reading.completed = true;
                 return Ok(output);
-            };
+            }
 
-            if chunk.len() > remaining {
+            if length > remaining {
                 let cause = reading
                     .body
                     .close()
@@ -181,7 +186,7 @@ impl ReadBody {
             // The length check above bounds this sum. Grow geometrically to
             // avoid reallocating the accumulated body for every chunk, while
             // keeping reserved output capacity within the caller's limit.
-            let required = output.len() + chunk.len();
+            let required = output.len() + length;
 
             if required > output.capacity() {
                 let capacity = output
@@ -195,7 +200,7 @@ impl ReadBody {
                     .map_err(io::Error::other)?;
             }
 
-            output.extend_from_slice(&chunk);
+            output.extend_from_slice(&chunk[..length]);
             tokio::task::yield_now().await;
         }
     }
@@ -217,9 +222,13 @@ impl ReadBody {
         Ok(())
     }
 
-    async fn read_owned(&mut self, max_bytes: usize) -> Result<Option<Vec<u8>>, BodyError> {
+    async fn read_into(
+        &mut self,
+        bytes: &mut Vec<u8>,
+        max_bytes: usize,
+    ) -> Result<usize, BodyError> {
         if self.phase == Phase::Eof {
-            return Ok(None);
+            return Ok(0);
         }
 
         let source = self
@@ -227,19 +236,19 @@ impl ReadBody {
             .as_mut()
             .ok_or_else(|| BodyError::new(BodyFailure::Closed))?;
 
-        let mut bytes = vec![0; max_bytes];
-        let mut buffer = ReadBuf::new(&mut bytes);
+        // The limit only shrinks during collection. Keep the unused tail
+        // initialized across short reads.
+        bytes.resize(max_bytes.min(CHUNK_BYTES), 0);
+        let mut buffer = ReadBuf::new(bytes);
         poll_fn(|context| source.as_mut().poll_read(context, &mut buffer)).await?;
         let length = buffer.filled().len();
 
         if length == 0 {
             self.close().await?;
             self.phase = Phase::Eof;
-            return Ok(None);
         }
 
-        bytes.truncate(length);
-        Ok(Some(bytes))
+        Ok(length)
     }
 
     fn start_close(&mut self) {
