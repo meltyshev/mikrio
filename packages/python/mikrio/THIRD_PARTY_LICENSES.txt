@@ -20061,7 +20061,7 @@ s3s-sigv4 0.17.0: Apache-2.0
 
 
 ========================================================================
-serde 1.0.229: MIT OR Apache-2.0
+serde 1.0.230: MIT OR Apache-2.0
 
 
 --- LICENSE-APACHE ---
@@ -20272,7 +20272,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ========================================================================
-serde_core 1.0.229: MIT OR Apache-2.0
+serde_core 1.0.230: MIT OR Apache-2.0
 
 
 --- LICENSE-APACHE ---
@@ -20483,7 +20483,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ========================================================================
-serde_derive 1.0.229: MIT OR Apache-2.0
+serde_derive 1.0.230: MIT OR Apache-2.0
 
 
 --- LICENSE-APACHE ---
