@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.1.3
+
+- The HTTP listener rejects object writes and deletes with `If-Modified-Since`
+  or `If-Unmodified-Since` before making any changes.
+- Node.js uploads fail if `Symbol.asyncIterator` returns `undefined`, preserving
+  the existing object or uploaded part.
+- Node.js `deleteObjects` reads each input once and processes the array by
+  index, even when it has a custom iterator.
+- Python `put_object` accepts metadata mappings returned by `get_object` and
+  `head_object`.
+- Python `CorsRule` rejects a single string in place of a list of origins,
+  methods, or headers.
+- Python uploads release the current `memoryview` before closing the iterator.
+  The `upload_part` type hints include `bytearray` and `memoryview` chunks.
+- Object and multipart upload listings skip redundant SQLite queries on the last
+  page. Multipart upload listings build markers only for truncated pages.
+- `read_all` reuses a single buffer across chunks.
+- The [documentation](https://meltyshev.github.io/mikrio/) includes quickstarts
+  and guides for using S3 clients with mikrio.
+
 ## 0.1.2
 
 - Node.js uploads read each iterator result field once. If a buffer detaches

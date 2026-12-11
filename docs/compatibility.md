@@ -47,6 +47,12 @@ Destination `If-Match` and `If-None-Match` apply atomically. DELETE supports an
 ETag condition; unconditional deletion of an absent key in an existing bucket
 succeeds. Batch deletion reports each input position independently.
 
+The HTTP listener returns `501 NotImplemented` for `If-Modified-Since` or
+`If-Unmodified-Since` on object writes and deletes, including multipart writes
+and aborts. These headers apply to GET and HEAD. COPY uses
+`x-amz-copy-source-if-modified-since` and
+`x-amz-copy-source-if-unmodified-since` for source date conditions.
+
 GET and HEAD support read conditions, a single byte range, completed-object part
 selection, checksum mode, expected-owner assertions, and the six signed response
 overrides. HEAD never returns a body. Range and part selection are distinct
