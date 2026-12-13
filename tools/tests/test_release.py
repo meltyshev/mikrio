@@ -291,12 +291,16 @@ class ReleaseTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             changelog = root / "CHANGELOG.md"
+            source = "https://github.com/meltyshev/mikrio/blob/v0.1.0"
 
             for heading in ("0.1.0", "[0.1.0] - 2026-11-11"):
                 with self.subTest(heading=heading):
                     changelog.write_text(
                         "## 0.1.00\nWrong notes\n"
-                        f"## {heading}\nReviewed [support](SUPPORT.md).\n"
+                        f"## {heading}\n"
+                        "See [support](SUPPORT.md) and "
+                        "[S3 testing](docs/guides/testing.md).\n"
+                        "Read the [docs](https://meltyshev.github.io/mikrio/).\n"
                         "## 0.0.9\nOlder notes\n",
                         encoding="utf-8",
                         newline="\n",
@@ -305,8 +309,9 @@ class ReleaseTests(unittest.TestCase):
                     with patch.object(release, "ROOT", root):
                         self.assertEqual(
                             release.changelog_entry("0.1.0"),
-                            "Reviewed [support](https://github.com/"
-                            "meltyshev/mikrio/blob/v0.1.0/SUPPORT.md).\n",
+                            f"See [support]({source}/SUPPORT.md) and "
+                            f"[S3 testing]({source}/docs/guides/testing.md).\n"
+                            "Read the [docs](https://meltyshev.github.io/mikrio/).\n",
                         )
 
     def test_release_notes_unwrap_markdown_prose(self) -> None:

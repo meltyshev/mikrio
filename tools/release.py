@@ -67,15 +67,11 @@ def changelog_entry(version: str) -> str:
     if match is None or not match[1].strip():
         raise ValueError("missing release changelog entry")
 
-    return (
-        match[1]
-        .strip("\n")
-        .replace(
-            "(SUPPORT.md)",
-            f"(https://github.com/{REPOSITORY}/blob/v{version}/SUPPORT.md)",
-        )
-        + "\n"
-    )
+    source = f"https://github.com/{REPOSITORY}/blob/v{version}"
+    entry = match[1].strip("\n")
+    entry = entry.replace("](SUPPORT.md)", f"]({source}/SUPPORT.md)")
+    entry = entry.replace("](docs/", f"]({source}/docs/")
+    return entry + "\n"
 
 
 def release_notes(version: str) -> str:
