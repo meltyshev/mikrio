@@ -14,8 +14,10 @@ fn failed_open_waits_for_the_worker_before_removal() -> TestResult {
 
     runtime.block_on(async {
         let mut fixture = FixtureDirectory::create().await?;
-        let root = fixture.root.path.clone();
-        let store = fixture.root.create_store()?;
+        let directory = fixture.root.as_ref().ok_or("missing fixture root")?;
+        let owner = Arc::downgrade(directory);
+        let root = directory.path.clone();
+        let store = directory.create_store()?;
         let path = store.path.clone();
         let worker = context(runtime.handle().id(), store.identity, &path)?;
         fixture.store = Some(Arc::new(store));
@@ -63,7 +65,14 @@ fn failed_open_waits_for_the_worker_before_removal() -> TestResult {
         assert_eq!(std::fs::read(&sentinel)?, b"preserve");
         std::fs::remove_file(sentinel)?;
         fixture.remove().await?;
+        assert!(owner.upgrade().is_none());
         assert!(!root.try_exists()?);
+
+        fixture.remove().await?;
+        assert!(matches!(
+            fixture.open().await,
+            Err(ConnectionError::StoreClosed)
+        ));
         Ok(())
     })
 }

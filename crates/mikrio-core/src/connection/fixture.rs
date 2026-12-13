@@ -24,7 +24,7 @@ mod tests;
 /// One exclusively created test directory. Keep it until native shutdown
 /// settles, even when opening failed before returning a connection.
 pub struct FixtureDirectory {
-    root: Arc<Root>,
+    root: Option<Arc<Root>>,
     store: Option<Arc<Root>>,
     pub(super) worker: Option<watch::Receiver<Option<Result<(), ConnectionError>>>>,
 }
@@ -45,7 +45,7 @@ impl FixtureDirectory {
         let root = tokio::task::spawn_blocking(|| Root::create(&std::env::temp_dir())).await??;
 
         Ok(Self {
-            root: Arc::new(root),
+            root: Some(Arc::new(root)),
             store: None,
             worker: None,
         })
@@ -54,9 +54,9 @@ impl FixtureDirectory {
     /// Initialize the fresh store through normal recovery and admission.
     ///
     /// # Errors
-    /// Preserves open failures and refuses a substituted directory.
+    /// Preserves open failures and refuses a removed or substituted directory.
     pub async fn open(&mut self) -> Result<Connection, ConnectionError> {
-        let root = Arc::clone(&self.root);
+        let root = self.root.clone().ok_or(ConnectionError::StoreClosed)?;
 
         let store = tokio::task::spawn_blocking(move || root.create_store())
             .await
@@ -88,10 +88,15 @@ impl FixtureDirectory {
     }
 
     /// Wait for the worker and remove only the original directory.
+    /// Repeated calls after successful removal do nothing.
     ///
     /// # Errors
     /// Unconfirmed settlement or removal leaves ownership with the caller.
     pub async fn remove(&mut self) -> Result<(), ConnectionError> {
+        let Some(root) = &self.root else {
+            return Ok(());
+        };
+
         // A failed recheck can return its reply before the worker closes SQLite.
         // Observe the terminal result without retaining a queue sender.
         if let Some(worker) = &mut self.worker {
@@ -106,7 +111,7 @@ impl FixtureDirectory {
         }
 
         if let Some(store) = &self.store {
-            let root = Arc::clone(&self.root);
+            let root = Arc::clone(root);
             let store = Arc::clone(store);
 
             tokio::task::spawn_blocking(move || {
@@ -122,12 +127,16 @@ impl FixtureDirectory {
             self.store = None;
         }
 
-        let root = Arc::clone(&self.root);
+        let root = Arc::clone(root);
 
         tokio::task::spawn_blocking(move || root.remove())
             .await
             .map_err(|_| shutdown("fixture cleanup task failed"))?
-            .map_err(|_| shutdown("fixture directory cleanup failed"))
+            .map_err(|_| shutdown("fixture directory cleanup failed"))?;
+
+        // Windows removes the name when the deleting handle closes.
+        self.root = None;
+        Ok(())
     }
 }
 

@@ -443,7 +443,9 @@ def build_signed_stream_request(mode: str) -> bytes:
     """Chain independent signatures, including the mandatory zero-byte chunk."""
     chunks = [] if mode == "signed-empty" else [b"1234", b"56789"]
 
-    if mode == "signed-oversized":
+    if mode == "signed-limit":
+        chunks = [b"x" * (64 * 1024)]
+    elif mode == "signed-oversized":
         chunks = [b"x" * (64 * 1024 + 1)]
 
     raw = request(
@@ -507,13 +509,17 @@ def build_signed_stream_request(mode: str) -> bytes:
     if mode == "signed-extra-bytes":
         body += b"unexpected\r\n\r\n"
 
-    return (
-        raw.replace(
-            b"\r\ncontent-length: 0\r\n",
-            f"\r\ncontent-length: {len(body)}\r\n".encode(),
-        )
-        + body
+    headers = raw.replace(
+        b"\r\ncontent-length: 0\r\n",
+        f"\r\ncontent-length: {len(body)}\r\n".encode(),
     )
+
+    if mode == "signed-oversized":
+        # Keep the full Content-Length but send only the chunk header. Unread
+        # payload bytes can reset the connection before the client sees the error.
+        body = body[: body.index(b"\r\n") + 2]
+
+    return headers + body
 
 
 def build_post_request(mode: str) -> bytes:

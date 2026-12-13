@@ -335,7 +335,6 @@ fn signed_chunks_require_the_complete_ordered_signature_chain() -> TestResult {
         }
 
         for mode in [
-            "signed-oversized",
             "signed-bad-data",
             "signed-reordered",
             "signed-bad-completion",
@@ -351,6 +350,22 @@ fn signed_chunks_require_the_complete_ordered_signature_chain() -> TestResult {
         }
 
         assert_eq!(fixture.observed.lock().unwrap().bytes, 9);
+        Ok(())
+    })
+}
+
+#[test]
+fn oversized_signed_chunks_are_rejected_before_reading_the_payload() -> TestResult {
+    Fixture::run(false, |fixture| {
+        status(&fixture.exchange(&raw("signed-limit"))?, 200);
+
+        let response = fixture.exchange(&raw("signed-oversized"))?;
+        status(&response, 400);
+        assert!(response.contains("<Code>BadDigest</Code>"));
+
+        let observed = fixture.observed.lock().unwrap();
+        assert_eq!(observed.finishes, 1);
+        assert_eq!(observed.bytes, 64 * 1024);
         Ok(())
     })
 }
