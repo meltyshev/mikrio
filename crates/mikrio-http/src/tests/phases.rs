@@ -91,18 +91,63 @@ impl s3s::S3 for Phases {
         request: S3Request<CompleteMultipartUploadInput>,
     ) -> S3Result<S3Response<CompleteMultipartUploadOutput>> {
         let key = request.input.key;
-        self.admit(request.input.bucket, key.clone())?;
+        let bucket = request.input.bucket;
+
+        #[cfg(feature = "testing")]
+        let record = request.extensions.get::<crate::testing::Record>().cloned();
+
+        #[cfg(feature = "testing")]
+        if let Some(record) = &record {
+            record.route("CompleteMultipartUpload", Some(&bucket), Some(&key));
+            record.mark_eligible();
+            record.dispatch().await?;
+        }
+
+        self.admit(bucket.clone(), key.clone())?;
         let gate = self.gate.clone();
+        let immediate = key == "immediate";
+
+        let work = async move {
+            if !immediate {
+                let result = copy_work(&key, gate).await;
+
+                #[cfg(feature = "testing")]
+                if let Some(record) = &record
+                    && let Err(error) = &result
+                {
+                    // Simulate a late error after commit, or an unresolved stall.
+                    if key == "deferred-error" {
+                        record.result(&Ok(()));
+                    }
+
+                    record.error(error);
+                }
+
+                result?;
+            }
+
+            let output = CompleteMultipartUploadOutput {
+                bucket: Some(bucket),
+                key: Some(key),
+                e_tag: Some(ETAG.parse().unwrap()),
+                ..CompleteMultipartUploadOutput::default()
+            };
+
+            #[cfg(feature = "testing")]
+            if let Some(record) = &record {
+                record.result(&Ok(()));
+                record.xml_succeeded(&output);
+            }
+
+            Ok(output)
+        };
+
+        if immediate {
+            return work.await.map(S3Response::new);
+        }
 
         Ok(S3Response::new(CompleteMultipartUploadOutput {
-            future: Some(Box::pin(async move {
-                copy_work(&key, gate).await?;
-
-                Ok(CompleteMultipartUploadOutput {
-                    e_tag: Some(ETAG.parse().unwrap()),
-                    ..CompleteMultipartUploadOutput::default()
-                })
-            })),
+            future: Some(Box::pin(work)),
             ..CompleteMultipartUploadOutput::default()
         }))
     }
@@ -195,6 +240,8 @@ fn fixture_with_gate(
             inner: builder.build(),
             cors: cors::Cors::new(connection),
             public_endpoint: None,
+            #[cfg(feature = "testing")]
+            controller: None,
             connections: tokio::sync::Semaphore::new(64),
         }),
         observed,
@@ -206,6 +253,7 @@ async fn copy_work(mode: &str, gate: Option<Arc<tokio::sync::Notify>>) -> S3Resu
 
     let work = async {
         if let Some(gate) = &gate {
+            gate.notify_waiters();
             gate.notified().await;
         }
 
@@ -537,5 +585,129 @@ fn delayed_empty_copy_and_part_copy_admit_only_after_the_terminal_chunk() -> Tes
         })?;
     }
 
+    Ok(())
+}
+
+#[cfg(feature = "testing")]
+#[test]
+fn selected_completion_drives_the_codec_and_replays_real_errors() -> TestResult {
+    use crate::testing::{Controller, Delivery, Effect, Error, Filter, Outcome, Rule};
+
+    let mut fixture = fixture()?;
+    let controller = Controller::default();
+    Arc::get_mut(&mut fixture.service).unwrap().controller = Some(controller.clone());
+
+    for (mode, expected, code, outcome) in [
+        ("immediate", 200, None, Outcome::Committed),
+        ("deferred-success", 200, None, Outcome::Committed),
+        ("early-error", 404, Some("NoSuchKey"), Outcome::Unknown),
+        (
+            "deferred-error",
+            200,
+            Some("InternalError"),
+            Outcome::Committed,
+        ),
+        ("stalled", 200, Some("RequestTimeout"), Outcome::Unknown),
+    ] {
+        report_case(format_args!("mode={mode}"));
+
+        let rule = Rule::from_value(&serde_json::json!({
+            "id": mode,
+            "match": {"operation": "CompleteMultipartUpload", "bucket": "photos", "key": mode},
+            "action": {"type": "loseResponse"},
+        }))
+        .unwrap();
+
+        controller.arm(rule).unwrap();
+        let raw = request("complete", mode);
+        let (response, transport) = exchange(&fixture.runtime, &fixture.service, &raw)?;
+        let page = controller.events(&Filter::default()).unwrap();
+        assert_eq!(page.in_flight, 0);
+        let event = page.items.last().unwrap();
+        assert_eq!(event.rule_id.as_deref(), Some(mode));
+        assert_eq!(event.status, Some(expected));
+        assert_eq!(event.outcome, Some(outcome));
+        assert_eq!(event.error_code.as_deref(), code);
+
+        if let Some(code) = code {
+            transport?;
+            status(&response, expected);
+            let id = response_request_id(&response);
+            assert_eq!(event.request_id.as_deref(), Some(id));
+            assert_eq!(response.matches("<?xml").count(), 1);
+            assert!(response.contains(&format!("<Code>{code}</Code>")));
+            assert!(response.contains(&format!("<RequestId>{id}</RequestId>")));
+            assert_eq!(event.effect, Some(Effect::Missed));
+            assert_eq!(event.delivery, Delivery::Response);
+            assert_eq!(controller.verify().unwrap().error, Some(Error::UnmetRules));
+        } else {
+            assert!(response.is_empty() && transport.is_err());
+            assert_eq!(event.effect, Some(Effect::Applied));
+            assert_eq!(event.delivery, Delivery::Suppressed);
+            assert_eq!(controller.verify().unwrap().error, None);
+        }
+    }
+
+    Ok(())
+}
+
+#[cfg(feature = "testing")]
+#[test]
+fn selected_completion_peer_disconnect_drops_the_monitored_future() -> TestResult {
+    use crate::testing::{Controller, Delivery, Effect, Error, Filter, Outcome, Rule};
+
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let mut fixture = fixture_with_gate(Some(Arc::clone(&gate)))?;
+    let controller = Controller::default();
+    Arc::get_mut(&mut fixture.service).unwrap().controller = Some(controller.clone());
+
+    let rule = Rule::from_value(&serde_json::json!({
+        "id": "disconnect",
+        "match": {"operation": "CompleteMultipartUpload", "bucket": "photos"},
+        "action": {"type": "loseResponse"},
+    }))
+    .unwrap();
+
+    controller.arm(rule).unwrap();
+    let raw = request("complete", "deferred-success");
+
+    fixture.runtime.block_on(async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let mut client = tokio::net::TcpStream::connect(listener.local_addr()?).await?;
+        let (server, _) = listener.accept().await?;
+        client.write_all(&raw).await?;
+
+        // Subscribe before serving so the first poll of the monitored work
+        // establishes when the client can check for leaked response bytes.
+        let started = gate.notified();
+
+        let disconnect = async {
+            started.await;
+            let busy = controller.verify().unwrap();
+            assert_eq!(busy.error, Some(Error::Busy(1)));
+            assert_eq!(busy.rules[0].claimed, 1);
+            assert_eq!(busy.rules[0].applied, 0);
+            let error = client.try_read(&mut [0; 1]).unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
+            drop(client);
+        };
+
+        let ((), transport) = tokio::time::timeout(
+            Duration::from_secs(5),
+            futures_util::future::join(disconnect, fixture.service.serve(server)),
+        )
+        .await?;
+
+        assert!(transport.is_err());
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })?;
+
+    assert_eq!(Arc::strong_count(&gate), 2);
+    let page = controller.events(&Filter::default()).unwrap();
+    let event = &page.items[0];
+    assert_eq!(event.delivery, Delivery::Aborted);
+    assert_eq!(event.effect, Some(Effect::Missed));
+    assert_eq!(event.outcome, Some(Outcome::Unknown));
+    assert_eq!(controller.verify().unwrap().error, Some(Error::UnmetRules));
     Ok(())
 }

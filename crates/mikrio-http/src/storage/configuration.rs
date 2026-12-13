@@ -6,7 +6,7 @@ use mikrio_core::{MutationOutcome, OperationFailure, PublicAccessBlock};
 use s3s::dto;
 use s3s::{S3Request, S3Response, S3Result, s3_error};
 
-use super::{Storage, error, identity, integrity::Integrity};
+use super::{Dispatch, Storage, error, identity, integrity::Integrity};
 
 pub(super) async fn put_policy(
     storage: &Storage,
@@ -24,23 +24,16 @@ pub(super) async fn put_policy(
     let identity = identity(&request)?;
     let input = request.input;
 
-    storage
-        .0
-        .put_bucket_policy_http(
-            identity,
-            bucket(&input.bucket, input.expected_bucket_owner)?,
-            input.policy,
+    Dispatch::new(&request.extensions)
+        .project(
+            storage.0.put_bucket_policy_http(
+                identity,
+                bucket(&input.bucket, input.expected_bucket_owner)?,
+                input.policy,
+            ),
+            policy_error,
         )
-        .await
-        .map_err(|error| {
-            if error.failure() == OperationFailure::InvalidArgument
-                && error.outcome() != Some(MutationOutcome::Unknown)
-            {
-                return s3_error!(MalformedPolicy);
-            }
-
-            error::operation(&error)
-        })?;
+        .await?;
 
     Ok(S3Response::new(dto::PutBucketPolicyOutput::default()))
 }
@@ -51,14 +44,12 @@ pub(super) async fn get_policy(
 ) -> S3Result<S3Response<dto::GetBucketPolicyOutput>> {
     Integrity::bodyless(&request)?;
 
-    let value = storage
-        .0
-        .get_bucket_policy_http(
+    let value = Dispatch::new(&request.extensions)
+        .run(storage.0.get_bucket_policy_http(
             identity(&request)?,
             bucket(&request.input.bucket, request.input.expected_bucket_owner)?,
-        )
-        .await
-        .map_err(|error| error::operation(&error))?;
+        ))
+        .await?;
 
     Ok(S3Response::new(dto::GetBucketPolicyOutput {
         policy: Some(value.document),
@@ -71,14 +62,12 @@ pub(super) async fn delete_policy(
 ) -> S3Result<S3Response<dto::DeleteBucketPolicyOutput>> {
     Integrity::bodyless(&request)?;
 
-    storage
-        .0
-        .delete_bucket_policy_http(
+    Dispatch::new(&request.extensions)
+        .run(storage.0.delete_bucket_policy_http(
             identity(&request)?,
             bucket(&request.input.bucket, request.input.expected_bucket_owner)?,
-        )
-        .await
-        .map_err(|error| error::operation(&error))?;
+        ))
+        .await?;
 
     Ok(S3Response::new(dto::DeleteBucketPolicyOutput::default()))
 }
@@ -89,14 +78,12 @@ pub(super) async fn policy_status(
 ) -> S3Result<S3Response<dto::GetBucketPolicyStatusOutput>> {
     Integrity::bodyless(&request)?;
 
-    let is_public = storage
-        .0
-        .get_bucket_policy_status_http(
+    let is_public = Dispatch::new(&request.extensions)
+        .run(storage.0.get_bucket_policy_status_http(
             identity(&request)?,
             bucket(&request.input.bucket, request.input.expected_bucket_owner)?,
-        )
-        .await
-        .map_err(|error| error::operation(&error))?;
+        ))
+        .await?;
 
     Ok(S3Response::new(dto::GetBucketPolicyStatusOutput {
         policy_status: Some(dto::PolicyStatus {
@@ -121,15 +108,13 @@ pub(super) async fn put_block(
         restrict_public_buckets: configuration.restrict_public_buckets.unwrap_or(false),
     };
 
-    storage
-        .0
-        .put_public_access_block_http(
+    Dispatch::new(&request.extensions)
+        .run(storage.0.put_public_access_block_http(
             identity,
             bucket(&input.bucket, input.expected_bucket_owner)?,
             flags,
-        )
-        .await
-        .map_err(|error| error::operation(&error))?;
+        ))
+        .await?;
 
     Ok(S3Response::new(dto::PutPublicAccessBlockOutput::default()))
 }
@@ -140,14 +125,12 @@ pub(super) async fn get_block(
 ) -> S3Result<S3Response<dto::GetPublicAccessBlockOutput>> {
     Integrity::bodyless(&request)?;
 
-    let flags = storage
-        .0
-        .get_public_access_block_http(
+    let flags = Dispatch::new(&request.extensions)
+        .run(storage.0.get_public_access_block_http(
             identity(&request)?,
             bucket(&request.input.bucket, request.input.expected_bucket_owner)?,
-        )
-        .await
-        .map_err(|error| error::operation(&error))?;
+        ))
+        .await?;
 
     Ok(S3Response::new(dto::GetPublicAccessBlockOutput {
         public_access_block_configuration: Some(dto::PublicAccessBlockConfiguration {
@@ -165,14 +148,12 @@ pub(super) async fn delete_block(
 ) -> S3Result<S3Response<dto::DeletePublicAccessBlockOutput>> {
     Integrity::bodyless(&request)?;
 
-    storage
-        .0
-        .delete_public_access_block_http(
+    Dispatch::new(&request.extensions)
+        .run(storage.0.delete_public_access_block_http(
             identity(&request)?,
             bucket(&request.input.bucket, request.input.expected_bucket_owner)?,
-        )
-        .await
-        .map_err(|error| error::operation(&error))?;
+        ))
+        .await?;
 
     Ok(S3Response::new(
         dto::DeletePublicAccessBlockOutput::default(),
@@ -194,14 +175,12 @@ pub(super) async fn put_ownership(
         return Err(s3_error!(NotImplemented));
     }
 
-    storage
-        .0
-        .put_bucket_ownership_controls_http(
+    Dispatch::new(&request.extensions)
+        .run(storage.0.put_bucket_ownership_controls_http(
             identity(&request)?,
             bucket(&request.input.bucket, request.input.expected_bucket_owner)?,
-        )
-        .await
-        .map_err(|error| error::operation(&error))?;
+        ))
+        .await?;
 
     Ok(S3Response::new(
         dto::PutBucketOwnershipControlsOutput::default(),
@@ -214,14 +193,12 @@ pub(super) async fn get_ownership(
 ) -> S3Result<S3Response<dto::GetBucketOwnershipControlsOutput>> {
     Integrity::bodyless(&request)?;
 
-    storage
-        .0
-        .get_bucket_ownership_controls_http(
+    Dispatch::new(&request.extensions)
+        .run(storage.0.get_bucket_ownership_controls_http(
             identity(&request)?,
             bucket(&request.input.bucket, request.input.expected_bucket_owner)?,
-        )
-        .await
-        .map_err(|error| error::operation(&error))?;
+        ))
+        .await?;
 
     Ok(S3Response::new(dto::GetBucketOwnershipControlsOutput {
         ownership_controls: Some(dto::OwnershipControls {
@@ -240,14 +217,12 @@ pub(super) async fn bucket_acl(
 ) -> S3Result<S3Response<dto::GetBucketAclOutput>> {
     Integrity::bodyless(&request)?;
 
-    let owner = storage
-        .0
-        .get_bucket_acl_http(
+    let owner = Dispatch::new(&request.extensions)
+        .run(storage.0.get_bucket_acl_http(
             identity(&request)?,
             bucket(&request.input.bucket, request.input.expected_bucket_owner)?,
-        )
-        .await
-        .map_err(|error| error::operation(&error))?;
+        ))
+        .await?;
 
     let (owner, grants) = acl(&owner);
 
@@ -280,11 +255,9 @@ pub(super) async fn object_acl(
         response: mikrio_core::object::Representation::default(),
     };
 
-    let owner = storage
-        .0
-        .get_object_acl_http(identity, read)
-        .await
-        .map_err(|error| error::operation(&error))?;
+    let owner = Dispatch::new(&request.extensions)
+        .run(storage.0.get_object_acl_http(identity, read))
+        .await?;
 
     let (owner, grants) = acl(&owner);
 
@@ -322,4 +295,14 @@ fn acl(owner: &mikrio_core::access::OwnerInfo) -> (dto::Owner, dto::Grants) {
     }];
 
     (owner, grants)
+}
+
+fn policy_error(error: &mikrio_core::OperationError) -> s3s::S3Error {
+    if error.failure() == OperationFailure::InvalidArgument
+        && error.outcome() != Some(MutationOutcome::Unknown)
+    {
+        return s3_error!(MalformedPolicy);
+    }
+
+    error::operation(error)
 }

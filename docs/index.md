@@ -21,6 +21,9 @@ description:
 [read a stored object with the AWS SDK for JavaScript](guides/javascript-s3.md).
 Both clients use the same data as the native APIs.
 
+To check how your client handles a rejected upload or a lost reply,
+[test S3 failures locally](guides/testing.md).
+
 ## Work with files
 
 - [Upload a browser file with a presigned URL](guides/browser-upload.md).

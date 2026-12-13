@@ -3,7 +3,7 @@ use std::process::Stdio;
 
 use super::*;
 
-fn batch_request(body: &str, digest: &str, headers: &[(&str, &str)]) -> Vec<u8> {
+pub(super) fn batch_request(body: &str, digest: &str, headers: &[(&str, &str)]) -> Vec<u8> {
     let producer = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/contract");
     let mut command = crate::tests::python::command();
 

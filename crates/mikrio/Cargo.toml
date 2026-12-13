@@ -11,10 +11,12 @@ repository.workspace = true
 [features]
 default = ["http"]
 http = ["dep:mikrio-http"]
+testing = ["http", "mikrio-core/testing", "mikrio-http/testing", "dep:serde_json"]
 
 [dependencies]
 mikrio-core = { version = "=0.1.3", path = "../mikrio-core" }
 mikrio-http = { version = "=0.1.3", path = "../mikrio-http", optional = true }
+serde_json = { workspace = true, optional = true }
 tokio = { workspace = true, features = ["io-util"] }
 
 [dev-dependencies]

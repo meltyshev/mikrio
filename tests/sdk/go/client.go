@@ -8,14 +8,13 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/aws/retry"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/smithy-go"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
@@ -28,6 +27,7 @@ func (err *failure) Error() string { return err.label }
 func fail(label string) error { return &failure{label} }
 
 type transport struct {
+	origins   [2]string
 	base      *http.Transport
 	attempts  atomic.Uint64
 	checksums atomic.Uint64
@@ -35,6 +35,12 @@ type transport struct {
 }
 
 func (client *transport) RoundTrip(request *http.Request) (*http.Response, error) {
+	origin := request.URL.Scheme + "://" + request.URL.Host
+
+	if request.URL.User != nil || (origin != client.origins[0] && origin != client.origins[1]) {
+		return nil, fail("unexpected SDK destination")
+	}
+
 	client.attempts.Add(1)
 
 	if request.Header.Get("X-Amz-Checksum-Crc32") != "" {
@@ -93,11 +99,16 @@ func openFixture() (*fixture, error) {
 	accessKeyID := os.Getenv("mikrio_fixture_key")
 	secret := os.Getenv("mikrio_fixture_secret")
 
+	return fixtureClients(endpoint, peer, accessKeyID, secret, security, 1)
+}
+
+func fixtureClients(endpoint, peer, accessKeyID, secret string, security *tls.Config, attempts int) (*fixture, error) {
 	if accessKeyID == "" || secret == "" {
 		return nil, fail("missing owned fixture credentials")
 	}
 
 	connection := &transport{
+		origins: [2]string{endpoint, peer},
 		base: &http.Transport{
 			DialContext:           (&net.Dialer{Timeout: 3 * time.Second}).DialContext,
 			TLSClientConfig:       security,
@@ -131,9 +142,7 @@ func openFixture() (*fixture, error) {
 				Source:          "owned-fixture",
 			}, nil
 		}),
-		Retryer: retry.NewStandard(func(options *retry.StandardOptions) {
-			options.MaxAttempts = 1
-		}),
+		RetryMaxAttempts:           attempts,
 		RequestChecksumCalculation: aws.RequestChecksumCalculationWhenSupported,
 		ResponseChecksumValidation: aws.ResponseChecksumValidationWhenSupported,
 	}
@@ -151,25 +160,18 @@ func openFixture() (*fixture, error) {
 }
 
 func loopbackEndpoint(raw, scheme string) (string, error) {
-	endpoint, err := url.Parse(raw)
+	if scheme != "http" && scheme != "https" {
+		return "", fail("invalid fixture transport")
+	}
 
-	if err != nil {
+	digits, ok := strings.CutPrefix(raw, scheme+"://127.0.0.1:")
+	port, err := strconv.ParseUint(digits, 10, 16)
+
+	if !ok || err != nil || port == 0 || strconv.FormatUint(port, 10) != digits {
 		return "", fail("invalid loopback endpoint")
 	}
 
-	if (scheme != "http" && scheme != "https") || endpoint.Scheme != scheme ||
-		endpoint.Hostname() != "127.0.0.1" || endpoint.User != nil ||
-		endpoint.Path != "" || endpoint.RawQuery != "" || endpoint.ForceQuery || endpoint.Fragment != "" {
-		return "", fail("endpoint must be an owned loopback origin with the selected transport")
-	}
-
-	port, err := strconv.Atoi(endpoint.Port())
-
-	if err != nil || port < 1 || port > 65535 {
-		return "", fail("invalid loopback endpoint port")
-	}
-
-	return endpoint.String(), nil
+	return raw, nil
 }
 
 func (clients *fixture) close() { clients.transport.base.CloseIdleConnections() }

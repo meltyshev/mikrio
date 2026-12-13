@@ -247,6 +247,22 @@ def prepare_updates(root: Path, version: str) -> dict[Path, str]:
         cargo_lock_path.read_text(encoding="utf-8"), set(crates.values()), version
     )
 
+    sdk_manifest = root / "tests/sdk/rust/Cargo.toml"
+
+    if sdk_manifest.is_file():
+        result[sdk_manifest] = update_manifest_dependencies(
+            sdk_manifest.read_text(encoding="utf-8"), sdk_manifest, crates, version
+        )
+
+        sdk_lock = sdk_manifest.with_name("Cargo.lock")
+        text = sdk_lock.read_text(encoding="utf-8")
+        packages = tomllib.loads(text)["package"]
+        local = {package["name"] for package in packages if "source" not in package}
+
+        result[sdk_lock] = update_cargo_lock(
+            text, local.intersection(crates.values()), version
+        )
+
     python_manifest_path = root / "packages/python/pyproject.toml"
     metadata = tomllib.loads(python_manifest_path.read_text(encoding="utf-8"))
     project = metadata["project"]

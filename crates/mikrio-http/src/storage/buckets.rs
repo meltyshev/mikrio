@@ -7,7 +7,7 @@ use s3s::dto::{
 };
 use s3s::{S3Request, S3Response, S3Result, s3_error};
 
-use super::{Storage, error, identity, input, integrity};
+use super::{Dispatch, Storage, identity, input, integrity};
 
 pub(super) async fn create(
     storage: &Storage,
@@ -76,11 +76,13 @@ pub(super) async fn create(
         return Err(s3_error!(IllegalLocationConstraintException));
     }
 
-    storage
-        .0
-        .create_bucket_http(identity, bucket(&input.bucket)?)
-        .await
-        .map_err(|error| error::operation(&error))?;
+    Dispatch::new(&request.extensions)
+        .run(
+            storage
+                .0
+                .create_bucket_http(identity, bucket(&input.bucket)?),
+        )
+        .await?;
 
     Ok(S3Response::new(CreateBucketOutput {
         location: Some(format!("/{}", input.bucket)),
@@ -94,15 +96,13 @@ pub(super) async fn head(
 ) -> S3Result<S3Response<HeadBucketOutput>> {
     integrity::Integrity::bodyless(&request)?;
 
-    let region = storage
-        .0
-        .head_bucket_http(
+    let region = Dispatch::new(&request.extensions)
+        .run(storage.0.head_bucket_http(
             identity(&request)?,
             bucket(&request.input.bucket)?,
             request.input.expected_bucket_owner,
-        )
-        .await
-        .map_err(|error| error::operation(&error))?;
+        ))
+        .await?;
 
     Ok(S3Response::new(HeadBucketOutput {
         bucket_region: Some(region),
@@ -116,15 +116,13 @@ pub(super) async fn location(
 ) -> S3Result<S3Response<GetBucketLocationOutput>> {
     integrity::Integrity::bodyless(&request)?;
 
-    let region = storage
-        .0
-        .get_bucket_location_http(
+    let region = Dispatch::new(&request.extensions)
+        .run(storage.0.get_bucket_location_http(
             identity(&request)?,
             bucket(&request.input.bucket)?,
             request.input.expected_bucket_owner,
-        )
-        .await
-        .map_err(|error| error::operation(&error))?;
+        ))
+        .await?;
 
     Ok(S3Response::new(GetBucketLocationOutput {
         location_constraint: (region != "us-east-1").then(|| region.into()),
@@ -137,15 +135,13 @@ pub(super) async fn delete(
 ) -> S3Result<S3Response<DeleteBucketOutput>> {
     integrity::Integrity::bodyless(&request)?;
 
-    storage
-        .0
-        .delete_bucket_http(
+    Dispatch::new(&request.extensions)
+        .run(storage.0.delete_bucket_http(
             identity(&request)?,
             bucket(&request.input.bucket)?,
             request.input.expected_bucket_owner,
-        )
-        .await
-        .map_err(|error| error::operation(&error))?;
+        ))
+        .await?;
 
     Ok(S3Response::new(DeleteBucketOutput::default()))
 }

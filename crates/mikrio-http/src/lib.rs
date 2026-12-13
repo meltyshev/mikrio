@@ -7,6 +7,9 @@ mod origin;
 mod progress;
 mod storage;
 
+#[cfg(feature = "testing")]
+pub mod testing;
+
 use std::cell::RefCell;
 use std::sync::Arc;
 use std::time::Duration;
@@ -31,6 +34,8 @@ pub struct Service {
     cors: cors::Cors,
     public_endpoint: Option<ResponseOrigin>,
     connections: tokio::sync::Semaphore,
+    #[cfg(feature = "testing")]
+    controller: Option<testing::Controller>,
 }
 
 impl Service {
@@ -40,6 +45,19 @@ impl Service {
     /// # Errors
     /// Refuses a stored region that the selected protocol adapter cannot encode.
     pub fn new(connection: Connection, bootstrap: Option<Arc<Bootstrap>>) -> std::io::Result<Self> {
+        Self::for_listener(
+            connection,
+            bootstrap,
+            #[cfg(feature = "testing")]
+            None,
+        )
+    }
+
+    fn for_listener(
+        connection: Connection,
+        bootstrap: Option<Arc<Bootstrap>>,
+        #[cfg(feature = "testing")] controller: Option<testing::Controller>,
+    ) -> std::io::Result<Self> {
         let region = connection.info().record.region.clone();
         let access = Access::new(connection.clone(), bootstrap);
 
@@ -48,6 +66,8 @@ impl Service {
             storage::Storage(connection.clone()),
             access,
             connection,
+            #[cfg(feature = "testing")]
+            controller,
         )
     }
 
@@ -59,7 +79,14 @@ impl Service {
     ) -> std::io::Result<Self> {
         let region = connection.info().record.region.clone();
         let access = Access::new(connection.clone(), bootstrap).observations();
-        Self::build(&region, backend, access, connection)
+        Self::build(
+            &region,
+            backend,
+            access,
+            connection,
+            #[cfg(feature = "testing")]
+            None,
+        )
     }
 
     /// Serve one accepted HTTP/1 connection with bounded header buffering and
@@ -106,6 +133,7 @@ impl Service {
         backend: impl s3s::S3,
         access: Access,
         connection: Connection,
+        #[cfg(feature = "testing")] controller: Option<testing::Controller>,
     ) -> std::io::Result<Self> {
         let mut config = S3Config::default();
 
@@ -126,6 +154,13 @@ impl Service {
         config.post_object_max_file_size = 5_368_709_120;
         config.aws_chunked_stream_max_chunk_size = 64 * 1024;
 
+        // The Java SDK signs 128 KiB chunks. Bound the extra verification
+        // buffer to disposable listeners, even in a feature-unified build.
+        #[cfg(feature = "testing")]
+        if controller.is_some() {
+            config.aws_chunked_stream_max_chunk_size = 128 * 1024;
+        }
+
         let mut builder = S3ServiceBuilder::new(backend);
         builder.set_config(Arc::new(StaticConfigProvider::new(Arc::new(config))));
         builder.set_auth(access.clone());
@@ -136,6 +171,8 @@ impl Service {
             cors: cors::Cors::new(connection),
             public_endpoint: None,
             connections: tokio::sync::Semaphore::new(64),
+            #[cfg(feature = "testing")]
+            controller,
         })
     }
 
@@ -144,6 +181,12 @@ impl Service {
         mut request: http::Request<hyper::body::Incoming>,
         origin: &ResponseOrigin,
     ) -> Result<s3s::HttpResponse, s3s::HttpError> {
+        #[cfg(feature = "testing")]
+        let guard = self
+            .controller
+            .as_ref()
+            .map(|controller| testing::Guard::enter(controller, &mut request));
+
         let mut random = [0; 16];
 
         getrandom::fill(&mut random).map_err(|_| {
@@ -154,6 +197,11 @@ impl Service {
 
         let request_id = s3s::service::RequestId(u128::from_be_bytes(random));
         request.extensions_mut().insert(request_id);
+
+        #[cfg(feature = "testing")]
+        if let Some(guard) = &guard {
+            guard.identify(request_id);
+        }
 
         // Hyper retains repeated headers. Reject singleton ambiguity before a
         // parser can treat a duplicate auth header as absent/anonymous.
@@ -169,6 +217,11 @@ impl Service {
                 http::header::CONNECTION,
                 http::HeaderValue::from_static("close"),
             );
+
+            #[cfg(feature = "testing")]
+            if let Some(guard) = guard {
+                guard.respond(&mut response).await?;
+            }
 
             return Ok(response);
         }
@@ -205,9 +258,18 @@ impl Service {
 
             response
         } else {
-            REQUEST_KEY
+            let result = REQUEST_KEY
                 .scope(RefCell::new(None), self.inner.call(request))
-                .await?
+                .await;
+
+            #[cfg(feature = "testing")]
+            if result.is_err()
+                && let Some(guard) = &guard
+            {
+                guard.missing_response();
+            }
+
+            result?
         };
 
         for (name, value) in &cors {
@@ -216,6 +278,11 @@ impl Service {
             } else {
                 response.headers_mut().insert(name, value.clone());
             }
+        }
+
+        #[cfg(feature = "testing")]
+        if let Some(guard) = guard {
+            guard.respond(&mut response).await?;
         }
 
         Ok(response)

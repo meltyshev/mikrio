@@ -1,4 +1,10 @@
 import { Store, type OpenOptions } from "@mikrio/node";
+import { startS3Test, type Verification } from "@mikrio/node/testing";
+
+export async function closeFixture(): Promise<Verification> {
+  const fixture = await startS3Test({ buckets: ["photos"] });
+  return fixture.close();
+}
 
 export async function commonjs(directory: string): Promise<string> {
   const options: OpenOptions = { directory, region: undefined };

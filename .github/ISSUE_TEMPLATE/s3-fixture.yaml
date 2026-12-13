@@ -1,0 +1,62 @@
+name: S3 fixture or test runner
+description: Report a setup, isolation, verification, or cleanup problem
+
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use synthetic data. Omit credentials, signed requests and URLs, form
+        fields, private paths, object contents, upload IDs, and raw control
+        messages. Report vulnerabilities privately as described in the
+        [security policy](https://github.com/meltyshev/mikrio/security/policy).
+
+  - type: dropdown
+    id: runner
+    attributes:
+      label: Entry point or runner
+      options:
+        - Python (unittest)
+        - pytest
+        - pytest-xdist
+        - Node.js (node:test)
+        - Vitest
+        - Jest
+        - Go (testing.T)
+        - Rust (Tokio)
+        - JUnit 5
+        - xUnit
+        - mikrio test run
+        - mikrio test stdio
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: |
+        Include the mikrio version, operating system, architecture,
+        filesystem, and versions of the runtime and test runner you used.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: |
+        Show the smallest local example that fails. Include the scenario,
+        number of workers, and setup and cleanup code.
+    validations:
+      required: true
+
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual behavior
+      description: |
+        Describe when the failure occurs. Include the error code, rule
+        counts, `closed` flag, and child exit status when available.
+    validations:
+      required: true

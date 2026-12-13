@@ -99,6 +99,7 @@ a scoped policy, and issue a persistent access key as described in the
 
 - [API and ownership][api]
 - [S3 compatibility][compatibility]
+- [Experimental S3 testing and fault scenarios][testing]
 - [CLI, deployment, backup, and recovery][operations]
 - [Storage architecture][storage]
 - [Building and testing][building]
@@ -124,6 +125,7 @@ Maintained dependencies and their upstream origins are described in
 [node]: https://meltyshev.github.io/mikrio/guides/node/
 [api]: https://meltyshev.github.io/mikrio/api/
 [compatibility]: https://meltyshev.github.io/mikrio/compatibility/
+[testing]: https://meltyshev.github.io/mikrio/guides/testing/
 [operations]: https://meltyshev.github.io/mikrio/operations/
 [storage]: https://meltyshev.github.io/mikrio/storage/
 [building]: https://meltyshev.github.io/mikrio/building/

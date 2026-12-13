@@ -8,6 +8,7 @@ Commands:
   principal   Administer persistent application identities in an existing store
   access-key  Create, inventory and revoke persistent application credentials
   policy      Replace, read or delete one bucket or identity policy locally
+  test        Run a disposable S3 fixture
   help        Print this message or the help of the given subcommand(s)
 
 Options:
@@ -15,4 +16,4 @@ Options:
   -h, --help     Print help
   -V, --version  Print version
 
-All commands require a positional store directory after the complete command path. Administration requires an existing store. Directory access is trusted authority; no HTTP administration or AWS profile discovery. Use -- before a leading-hyphen directory. Exit codes: 0 success, 2 invalid input/configuration, 1 storage/runtime/I/O failure. JSON result output precedes close; also check the exit status.
+Persistent commands require a positional store directory after the complete command path. Administration requires an existing store. Directory access is trusted authority; no HTTP administration or AWS profile discovery. Use -- before a leading-hyphen directory. Exit codes: 0 success, 2 invalid input/configuration, 1 storage/runtime/I/O failure. test run preserves a failing child's status. JSON result output precedes close; also check the exit status.

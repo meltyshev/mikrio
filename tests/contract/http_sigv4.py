@@ -443,6 +443,9 @@ def build_signed_stream_request(mode: str) -> bytes:
     """Chain independent signatures, including the mandatory zero-byte chunk."""
     chunks = [] if mode == "signed-empty" else [b"1234", b"56789"]
 
+    if mode == "signed-oversized":
+        chunks = [b"x" * (64 * 1024 + 1)]
+
     raw = request(
         method="PUT",
         path="/photos/integrity",

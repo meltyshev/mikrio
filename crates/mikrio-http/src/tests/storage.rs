@@ -17,6 +17,8 @@ mod deletion;
 mod listing;
 mod multipart;
 mod object_layout;
+#[cfg(feature = "testing")]
+mod observations;
 mod options;
 mod owners;
 mod post;
@@ -49,6 +51,17 @@ fn request_with_mode(
     headers: &[(&str, &str)],
     mode: &str,
 ) -> Vec<u8> {
+    signed_request(method, path, body, headers, mode, APP_KEY)
+}
+
+fn signed_request(
+    method: &str,
+    path: &str,
+    body: &str,
+    headers: &[(&str, &str)],
+    mode: &str,
+    key: &str,
+) -> Vec<u8> {
     let producer = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/contract");
     let mut command = crate::tests::python::command();
 
@@ -62,14 +75,14 @@ from urllib.parse import parse_qsl
 sys.path.insert(0, sys.argv[1])
 from http_sigv4 import request
 
-method, target, mode, *fields = sys.argv[2:]
+method, target, mode, key, *fields = sys.argv[2:]
 path, _, query = target.partition("?")
 
 signed = request(
     method,
     path,
     mode,
-    "mikrio_a00112233445566778899AABBCCDDEEFF",
+    key,
     "synthetic-http-probe-secret",
     "us-east-1",
     "s3",
@@ -82,7 +95,7 @@ sys.stdout.buffer.write(signed)
 "#,
         )
         .arg(producer)
-        .args([method, path, mode])
+        .args([method, path, mode, key])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped());
 

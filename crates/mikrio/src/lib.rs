@@ -44,6 +44,8 @@ mod object_tagging;
 mod put_object;
 mod read_object;
 mod tag;
+#[cfg(feature = "testing")]
+pub mod testing;
 mod timestamp;
 
 pub use access_configuration::{
@@ -235,6 +237,10 @@ impl Store {
             .await
             .map_err(StorageError::from_core)?;
 
+        Ok(Self::from_connection(connection))
+    }
+
+    fn from_connection(connection: Connection) -> Self {
         let facts = connection.info();
 
         let info = Arc::new(StoreInfo {
@@ -244,7 +250,7 @@ impl Store {
             region: facts.record.region.clone(),
         });
 
-        Ok(Self { connection, info })
+        Self { connection, info }
     }
 
     /// Read immutable information without I/O, including after shutdown.

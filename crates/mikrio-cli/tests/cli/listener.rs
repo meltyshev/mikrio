@@ -532,7 +532,7 @@ fn assert_status(response: &[u8], status: u16) {
 }
 
 #[cfg(unix)]
-fn connect(endpoint: &str) -> TestResult<TcpStream> {
+pub(super) fn connect(endpoint: &str) -> TestResult<TcpStream> {
     let stream = TcpStream::connect(
         endpoint
             .strip_prefix("http://")
@@ -545,7 +545,7 @@ fn connect(endpoint: &str) -> TestResult<TcpStream> {
 }
 
 #[cfg(unix)]
-fn request(
+pub(super) fn request(
     endpoint: &str,
     method: &str,
     path: &str,
@@ -561,7 +561,7 @@ fn request(
 }
 
 #[cfg(unix)]
-fn headers(
+pub(super) fn headers(
     endpoint: &str,
     method: &str,
     path: &str,

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Experimental [S3 testing](docs/guides/testing.md) gives each test a disposable
+  S3 endpoint in Rust, Python, Node.js, or the CLI. Tests can reject or delay
+  requests, drop the reply to a successful write, and check which requests
+  reached the listener.
+- Disposable fixtures accept signed chunks up to 128 KiB. Ordinary listeners
+  retain the 64 KiB limit.
+
 ## 0.1.3
 
 - The HTTP listener rejects object writes and deletes with `If-Modified-Since`

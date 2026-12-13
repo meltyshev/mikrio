@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import datetime
+import tempfile
 import unittest
+from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
@@ -11,6 +13,30 @@ from tools import dependencies
 
 
 class DependencyTests(unittest.TestCase):
+    def test_independent_sdk_lock_is_required_and_checked(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "fuzz").mkdir()
+
+            for path in (root / "Cargo.lock", root / "fuzz/Cargo.lock"):
+                path.write_text("package = []")
+
+            with self.assertRaises(FileNotFoundError):
+                dependencies.check(root)
+
+            sdk = root / "tests/sdk/rust"
+            sdk.mkdir(parents=True)
+            package = dependencies.CargoPackage("aws-sdk-s3", "1.164.0", "a" * 64)
+
+            (sdk / "Cargo.lock").write_text(
+                f'[[package]]\nname="{package.name}"\nversion="{package.version}"\n'
+                f'source="{dependencies.CARGO_REGISTRY}"\nchecksum="{package.checksum}"\n'
+            )
+
+            with patch.object(dependencies, "verify_registry_release") as verify:
+                dependencies.check(root)
+                verify.assert_called_once_with(package)
+
     def test_release_accepts_age_boundary_and_rejects_unverified_archives(self) -> None:
         package = dependencies.CargoPackage("example", "1.2.3", "a" * 64)
         now = datetime.datetime(2020, 1, 4, tzinfo=datetime.UTC)

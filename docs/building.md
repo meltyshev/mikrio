@@ -44,9 +44,10 @@ pnpm docs:build
 pnpm docs:preview
 ```
 
-The build renders the Markdown in `docs/` and includes runnable code from
-`examples/` and the Rust crate. After an edit, rebuild to refresh
-`.cache/docs-site/`, including the search index.
+The build renders the Markdown in `docs/` and includes the tested examples in
+the guides. Links to files in `examples/` also make them available for download.
+After an edit, rebuild to refresh `.cache/docs-site/`, including the search
+index.
 
 ## C and C++ checks
 
@@ -76,6 +77,9 @@ python3 -m unittest discover -s tests/ffi
 cargo fmt -- --check
 cargo clippy --workspace --locked --all-targets -- -D warnings
 cargo clippy -p mikrio --no-default-features --locked \
+  --all-targets -- -D warnings
+cargo clippy -p mikrio-http --locked --all-targets -- -D warnings
+cargo clippy -p mikrio-http --locked --features testing \
   --all-targets -- -D warnings
 cargo test --workspace --locked -- --test-threads=1
 cargo test -p mikrio --no-default-features --locked -- --test-threads=1
@@ -127,13 +131,16 @@ pnpm exec eslint \
   examples/node/attachments/src examples/node/attachments/tests \
   tests/sdk/node/src --max-warnings 0
 pnpm exec prettier --check \
-  '.github/actions/**/*.yaml' '.github/workflows/*.yaml' \
-  .github/renovate.json .prettierrc.json \
+  '.github/**/*.yaml' .github/renovate.json .prettierrc.json \
   package.json pnpm-workspace.yaml eslint.config.mjs \
+  'tests/sdk/{browser,jest,vitest}/*.{mjs,json}' \
+  'tests/sdk/{browser,jest,vitest}/pnpm-workspace.yaml' \
   'tools/docs/*.mjs' 'tools/docs/src/*.{ts,css}' \
-  'examples/node/*.mjs' examples/browser-upload/upload.html \
+  'examples/node/*.mjs' 'examples/scenarios/*.json' \
+  examples/browser-upload/upload.html \
   'packages/*/*.json' 'examples/**/package.json' 'examples/**/tsconfig.json' \
-  'tests/sdk/node/*.json' tests/sdk/node/pnpm-workspace.yaml \
+  tests/sdk/qualification.json 'tests/sdk/node/*.json' \
+  tests/sdk/node/pnpm-workspace.yaml \
   packages/node/src packages/node/tests \
   examples/node/attachments/src examples/node/attachments/tests \
   tests/sdk/node/src
@@ -222,6 +229,12 @@ package tests outside the checkout. `--test` selects a specific test file. Add
 `--probes` to the Python or Node.js command to compile and exercise the stream
 and diagnostic test extensions. Those extensions are test-only artifacts.
 
+The Python and Node.js consumers first exercise S3 fixtures without an SDK or
+test framework. After preparing the [SDK tests](#sdk-tests), add `--sdk` to
+install the optional dependencies offline and run signed requests. Python also
+checks the pytest plugin and installed stubs. Node.js checks the installed
+declarations, ES modules, and CommonJS.
+
 The C consumer suite exercises absolute and relative store paths. Returned
 directories must be absolute and refer to the same filesystem identity because
 canonical paths can resolve aliases and use extended Windows path syntax.
@@ -238,6 +251,8 @@ Install the independently locked SDK inputs, then run the owned fixture:
 ```sh
 uv sync --project tests/sdk/python --locked --no-install-project --no-build
 pnpm --dir tests/sdk/node install --frozen-lockfile
+uv run --project tests/sdk/python --no-sync python -m tools.test_sdk testing
+uv run --project tests/sdk/python --no-sync python -m tools.test_sdk stdio
 uv run --project tests/sdk/python --no-sync python -m tools.test_sdk storage
 uv run --project tests/sdk/python --no-sync python -m tools.test_sdk integrity
 uv run --project tests/sdk/python --no-sync python -m tools.test_sdk phases
@@ -248,6 +263,11 @@ uv run --project tests/sdk/python --no-sync python -m tools.test_sdk \
 The runner builds the fixture, starts an owned loopback server, executes Python
 and JavaScript clients, and checks that the server shuts down cleanly. Fixture
 credentials are synthetic and temporary. These tests do not contact AWS.
+
+The `testing` suite connects boto3 to two independent Rust fixtures. The `stdio`
+suite exercises conditional writes, retries, cancellation, and multipart uploads
+through the CLI. It also runs the
+[upload example](../examples/python/retry_upload.py) with `mikrio test run`.
 
 The SDK transport and response-loss fixtures have independent unit tests:
 
@@ -269,6 +289,154 @@ packages; mikrio has no Go registry package. The SDK module uses `go.mod` and
 `go.sum` with read-only resolution. CI runs both Go integrations with the exact
 module toolchain and `GOTOOLCHAIN=local`, which prevents automatic toolchain
 replacement.
+
+### S3 fixture tests
+
+Use Node.js 26 and the Go version in `tests/sdk/go/go.mod`. Complete
+[setup](#setup) and install the SDK inputs above. Prepare the Rust and Go
+clients and [build the packages](#native-distributions) in an empty `dist/`
+before disabling external networking.
+
+```sh
+export GOTOOLCHAIN=local
+cargo fetch --locked
+cargo fetch --manifest-path tests/sdk/rust/Cargo.toml --locked
+cargo-deny --locked check
+cargo-deny --locked --manifest-path fuzz/Cargo.toml check
+cargo-deny --locked --manifest-path tests/sdk/rust/Cargo.toml check
+rustfmt --edition 2024 --check tests/sdk/performance/listener.rs
+cargo fmt --manifest-path tests/sdk/rust/Cargo.toml -- --check
+cargo clippy --manifest-path tests/sdk/rust/Cargo.toml --locked \
+  --all-targets -- -D warnings
+cargo test --manifest-path tests/sdk/rust/Cargo.toml --locked
+unformatted=$(gofmt -l tests/sdk/go)
+test -z "$unformatted"
+(cd tests/sdk/go && go mod download && go mod verify && \
+  go vet -mod=readonly -tags=preview ./...)
+uv run --project packages/python --no-sync python -m tools.build python
+python3 -m tools.build node
+python3 -m tools.build cli
+```
+
+Run the following with only loopback networking available. CI uses a Linux
+network namespace or a macOS sandbox. Each suite needs a fresh results
+directory. The clients use the same [scenarios](guides/testing.md) over the
+private pipes and through the embedded APIs. They compare HTTP attempts and read
+the resulting objects through S3.
+
+Set `MIKRIO_PREVIEW_LONG=1` before starting to include real expiry, parallel Go
+tests, Python subprocesses, and 100 sequential fixtures. For this longer run on
+Linux x86_64 and macOS arm64, also prepare the
+[framework and browser consumers](#framework-and-browser-consumers) before
+disabling external networking.
+
+```sh
+export MIKRIO_PREVIEW_RESULTS=$(mktemp -d)
+version=$(python3 -m tools.version show)
+cargo run --locked --offline --manifest-path tests/sdk/rust/Cargo.toml \
+  --example upload
+for suite in testing stdio preview; do
+  tests/sdk/python/.venv/bin/python -m tools.test_sdk "$suite" --offline
+done
+packages/python/.venv/bin/python -m tools.test_bindings python dist/*.whl \
+  --test test_testing.py --sdk
+python3 -m tools.test_bindings node "dist/mikrio-node-$version.tgz" \
+  --native dist/mikrio-node-*-*-"$version".tgz --test testing.test.mjs --sdk
+```
+
+Run any required additional consumers in the same results directory. Then check
+the CLI archive and validate the combined report.
+
+```sh
+python3 -m tools.qualification "$MIKRIO_PREVIEW_RESULTS" \
+  --shared-cli dist/mikrio-cli-*.tar.gz > preview.json
+```
+
+The validator requires one passing result for each selected case. Share only the
+validated report. Private control messages and SDK errors can contain
+credentials and object data.
+
+### Framework and browser consumers
+
+Install Temurin 21.0.13.1+2, Gradle 9.9.3, .NET SDK 10.0.405, and the official
+AWS CLI 2.42.5 bundle. Check the
+[archive digests](../.github/actions/setup-clients/action.yaml). Gradle and
+NuGet verify locked dependencies and artifact hashes.
+
+Audit each JavaScript project before installing it. Jest depends on versions of
+`glob` and `minimatch` with open advisories. The fixes require incompatible
+major versions. Keep the upstream version ranges and require a passing audit.
+
+```sh
+python3 -m tools.client_dependencies
+pnpm --dir tests/sdk/browser audit
+pnpm --dir tests/sdk/vitest audit
+pnpm --dir tests/sdk/jest audit
+```
+
+Once the checks pass, install each project from its own lockfile.
+
+```sh
+uv sync --project tests/sdk/pytest --locked --no-install-project --no-build
+for project in vitest jest browser; do
+  pnpm --dir "tests/sdk/$project" install --frozen-lockfile --ignore-scripts
+done
+pnpm --dir tests/sdk/browser exec playwright install --only-shell chromium
+gradle --no-daemon -p tests/sdk/java consumer
+(cd tests/sdk/dotnet && dotnet restore --locked-mode && \
+  dotnet build --configuration Release --no-restore)
+dotnet format tests/sdk/dotnet --no-restore --verify-no-changes
+```
+
+With `MIKRIO_PREVIEW_LONG=1` and only loopback networking available, run these
+commands before validating the [fixture tests](#s3-fixture-tests). Each client
+or recipe can also run separately in a fresh results directory.
+
+```sh
+work=$(mktemp -d)
+tar -xzf dist/mikrio-cli-*.tar.gz -C "$work"
+for client in java dotnet aws-cli; do
+  tests/sdk/python/.venv/bin/python -m tools.test_sdk "$client" \
+    --cli "$work"/mikrio-cli-*/mikrio
+done
+version=$(python3 -m tools.version show)
+packages/python/.venv/bin/python -m tools.test_bindings python dist/*.whl \
+  --recipe pytest --recipe pytest-xdist
+python3 -m tools.test_bindings node "dist/mikrio-node-$version.tgz" \
+  --native dist/mikrio-node-*-*-"$version".tgz --recipe vitest --recipe jest
+python3 -m tools.test_bindings attachments "dist/mikrio-node-$version.tgz" \
+  --native dist/mikrio-node-*-*-"$version".tgz \
+  --recipe browser --recipe late-upload
+```
+
+Chromium checks CORS preflights and presigned PUT and GET on a disposable
+fixture. The signed form POST uses the attachment application's ordinary
+listener and application key. The separate late upload test waits for real URL
+expiry. The AWS CLI tests report `s3api` and `s3 cp` separately.
+
+### Measure fixture overhead
+
+Use a GitHub-hosted Ubuntu 24.04 x86_64 runner, a full checkout containing
+baseline commit `94f4f05`, and the wheel and CLI archive from the same build.
+Run the measurements separately from the functional tests.
+
+```sh
+work=$(mktemp -d)
+tar -xzf dist/mikrio-cli-*.tar.gz -C "$work"
+python="$PWD/tests/sdk/python/.venv/bin/python"
+uv pip install --python "$python" --no-index --no-deps dist/*.whl
+python3 -m tools.measure_preview --python "$python" \
+  --cli "$work"/mikrio-cli-*/mikrio --output "$work/performance.json"
+```
+
+The report covers 100 startup and shutdown cycles, peak RSS for 16 MiB and 256
+MiB streams, and five paired throughput runs against the baseline. Both
+listeners use release builds and the same signed PUT and GET workload.
+
+The 95th percentile for startup must stay below 500 ms for a warm embedded
+fixture and 2 seconds for the CLI. Check for growing resource counts, an RSS
+increase of 32 MiB or more, and a median throughput regression above 5%. Keep
+failed measurements for investigation.
 
 ## Deploying Rust applications
 

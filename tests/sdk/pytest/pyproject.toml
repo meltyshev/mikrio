@@ -1,0 +1,17 @@
+[project]
+name = "mikrio-pytest-fixtures"
+version = "0.1.0"
+description = "pytest worker fixtures for mikrio"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+dependencies = ["pytest==9.2.0", "pytest-xdist==3.8.0"]
+
+[tool.uv]
+required-version = "==0.13.13"
+package = false
+exclude-newer = "3 days"
+
+[[tool.uv.index]]
+name = "pypi"
+url = "https://pypi.org/simple"
+default = true

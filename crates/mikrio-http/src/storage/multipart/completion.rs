@@ -6,8 +6,8 @@ use mikrio_core::object::{ByteLength, WriteConditions};
 use s3s::s3_error;
 
 use super::{
-    ChecksumAlgorithm, ChecksumType, S3Request, S3Response, S3Result, Storage, active_options,
-    checksum_type, dto, error, identity, input, md5, number, upload, wire_type,
+    ChecksumAlgorithm, ChecksumType, Dispatch, S3Request, S3Response, S3Result, Storage,
+    active_options, checksum_type, dto, error, identity, input, md5, number, upload, wire_type,
 };
 
 pub(in crate::storage) async fn complete(
@@ -130,15 +130,26 @@ pub(in crate::storage) async fn complete(
         urlencoding::encode(&input.key)
     );
 
+    let dispatch = Dispatch::new(&request.extensions);
+
+    #[cfg(feature = "testing")]
+    dispatch.start().await?;
+
     let connection = storage.0.clone();
     let progress = mikrio_core::WorkProgress::default();
     let worker_progress = progress.clone();
 
     let work = async move {
-        let result = connection
-            .complete_multipart_upload_http_with_progress(identity, operation, worker_progress)
-            .await
-            .map_err(|error| error::operation(&error))?;
+        let result = dispatch
+            .execute(
+                connection.complete_multipart_upload_http_with_progress(
+                    identity,
+                    operation,
+                    worker_progress,
+                ),
+                error::operation,
+            )
+            .await?;
 
         let mut output = dto::CompleteMultipartUploadOutput {
             bucket: Some(input.bucket),
@@ -159,10 +170,15 @@ pub(in crate::storage) async fn complete(
             ChecksumAlgorithm::Sha256 => output.checksum_sha256 = checksum,
         }
 
+        #[cfg(feature = "testing")]
+        if let Some(record) = &dispatch.record {
+            record.xml_succeeded(&output);
+        }
+
         Ok(output)
     };
 
-    let output = match super::super::progress::admit(work, &progress).await? {
+    let output = match super::super::progress::admit(work, &progress, &request.extensions).await? {
         super::super::progress::Admitted::Complete(output) => output,
         super::super::progress::Admitted::Running(future) => dto::CompleteMultipartUploadOutput {
             future: Some(future),

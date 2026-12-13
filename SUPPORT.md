@@ -41,6 +41,37 @@ Use local storage on one host. Network shares, cloud-synchronized directories,
 and concurrent access from different hosts are unsupported. Successful opening
 does not certify the filesystem or provide a full integrity scan.
 
+## S3 testing preview
+
+The [S3 testing APIs](docs/guides/testing.md) and private CLI protocol are
+experimental. [Python](docs/guides/testing-python.md),
+[Node.js](docs/guides/testing-node.md), and [Rust](docs/guides/testing-rust.md)
+can start a fixture in the test process. Other languages, including C, can start
+the [CLI](docs/guides/testing-cli.md) as a child process.
+
+The following SDK versions passed the local S3 tests on macOS arm64. The
+examples show how to use each client with a test runner or transfer helper.
+Results apply only to the client versions and operations tested.
+
+| Client                 | Version    | Example                               |
+| ---------------------- | ---------- | ------------------------------------- |
+| boto3 and botocore     | 1.44.18    | pytest 9.2.0, pytest-xdist 3.8.0      |
+| AWS SDK for JavaScript | 3.1185.0   | Node.js 26, Vitest 5.1.2, Jest 30.5.2 |
+| aws-sdk-s3             | 1.164.0    | Tokio                                 |
+| AWS SDK for Go v2      | s3 1.117.1 | `t.Cleanup`                           |
+| AWS SDK for Java       | 2.60.0     | JUnit 5.14.5                          |
+| AWSSDK.S3              | 4.1.4      | xUnit 4.0.3 and TransferUtility       |
+
+- The [JUnit extension](tests/sdk/java/src/test/java/S3Extension.java) starts a
+  fixture for each
+  [test invocation](tests/sdk/java/src/test/java/UploadTest.java).
+- The [xUnit example](tests/sdk/dotnet/UploadTests.cs) uses a multipart upload.
+- The [browser example](tests/sdk/browser/upload.mjs) covers CORS, presigned PUT
+  and GET, and signed form POST with Playwright 1.65.2 and Chromium
+  159.0.8154.6.
+- The [AWS CLI examples](tests/sdk/test_aws_cli.py) cover `s3api` object and
+  bucket commands and `s3 cp` uploads and downloads with AWS CLI 2.42.5.
+
 ## Maintenance
 
 The current release line receives best-effort maintenance, prioritizing

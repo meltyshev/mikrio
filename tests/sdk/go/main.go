@@ -41,6 +41,14 @@ func main() {
 }
 
 func run(arguments []string) int {
+	if len(arguments) == 2 && arguments[0] == "--pipe" {
+		if runPipeScenario(arguments[1]) != nil {
+			return 1
+		}
+
+		return 0
+	}
+
 	if (len(arguments) == 1 && arguments[0] == "--list") ||
 		(len(arguments) == 2 && arguments[0] == "--list" && arguments[1] == "--tls") {
 		useTLS := len(arguments) == 2

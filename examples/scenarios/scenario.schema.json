@@ -1,0 +1,185 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "mikrio S3 test scenario",
+  "description": "Initial buckets and fault rules for a disposable S3 fixture.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion"],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "buckets": {
+      "type": "array",
+      "maxItems": 64,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/definitions/bucket"
+      },
+      "default": []
+    },
+    "rules": {
+      "type": "array",
+      "maxItems": 128,
+      "items": {
+        "$ref": "#/definitions/rule"
+      },
+      "default": []
+    }
+  },
+  "definitions": {
+    "bucket": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 63,
+      "pattern": "^[a-z0-9][a-z0-9.-]*[a-z0-9]$",
+      "not": {
+        "pattern": "\\.\\."
+      }
+    },
+    "match": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["operation", "bucket"],
+      "properties": {
+        "operation": {
+          "enum": [
+            "PutObject",
+            "GetObject",
+            "HeadObject",
+            "DeleteObject",
+            "CreateMultipartUpload",
+            "UploadPart",
+            "CompleteMultipartUpload",
+            "AbortMultipartUpload"
+          ]
+        },
+        "bucket": {
+          "$ref": "#/definitions/bucket"
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "prefix": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "partNumber": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        }
+      },
+      "not": {
+        "required": ["key", "prefix"]
+      },
+      "if": {
+        "required": ["partNumber"]
+      },
+      "then": {
+        "properties": {
+          "operation": {
+            "const": "UploadPart"
+          }
+        }
+      }
+    },
+    "action": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "code"],
+          "properties": {
+            "type": {
+              "const": "fail"
+            },
+            "code": {
+              "enum": ["SlowDown", "InternalError"]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "ms"],
+          "properties": {
+            "type": {
+              "const": "delay"
+            },
+            "ms": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5000
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type"],
+          "properties": {
+            "type": {
+              "const": "loseResponse"
+            }
+          }
+        }
+      ]
+    },
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "match", "action"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48,
+          "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"
+        },
+        "match": {
+          "$ref": "#/definitions/match"
+        },
+        "action": {
+          "$ref": "#/definitions/action"
+        },
+        "times": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "default": 1
+        }
+      },
+      "if": {
+        "properties": {
+          "action": {
+            "properties": {
+              "type": {
+                "const": "loseResponse"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "match": {
+            "properties": {
+              "operation": {
+                "enum": [
+                  "PutObject",
+                  "CreateMultipartUpload",
+                  "UploadPart",
+                  "CompleteMultipartUpload"
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

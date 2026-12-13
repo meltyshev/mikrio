@@ -25,10 +25,11 @@ path = "examples/stream_probe.rs"
 crate-type = ["cdylib"]
 
 [dependencies]
-mikrio = { version = "=0.1.3", path = "../mikrio" }
+mikrio = { version = "=0.1.3", path = "../mikrio", features = ["testing"] }
 mikrio-embed = { version = "=0.1.3", path = "../mikrio-embed" }
 napi.workspace = true
 napi-derive.workspace = true
+serde_json.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]

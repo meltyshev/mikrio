@@ -12,7 +12,7 @@ use s3s::dto;
 use s3s::{S3Request, S3Response, S3Result, s3_error};
 
 use super::{
-    Storage, body, copy as object_copy, error, identity, input, integrity::Integrity, output,
+    Dispatch, Storage, copy as object_copy, error, identity, input, integrity::Integrity, output,
 };
 pub(super) use completion::complete;
 pub(super) use listing::{parts, uploads};
@@ -161,13 +161,13 @@ pub(super) async fn create(
         checksum,
     };
 
-    let created = storage
-        .0
-        .create_multipart_upload_http(identity, operation)
-        .await
-        .map_err(|error| error::operation(&error))?;
+    let dispatch = Dispatch::new(&request.extensions);
 
-    Ok(S3Response::new(dto::CreateMultipartUploadOutput {
+    let created = dispatch
+        .run(storage.0.create_multipart_upload_http(identity, operation))
+        .await?;
+
+    let output = dto::CreateMultipartUploadOutput {
         bucket: Some(input.bucket.clone()),
         key: Some(input.key.clone()),
         upload_id: Some(created.upload_id.to_string()),
@@ -176,7 +176,14 @@ pub(super) async fn create(
         )),
         checksum_type: Some(wire_type(created.checksum.checksum_type())),
         ..dto::CreateMultipartUploadOutput::default()
-    }))
+    };
+
+    #[cfg(feature = "testing")]
+    if let Some(record) = &dispatch.record {
+        record.xml_succeeded(&output);
+    }
+
+    Ok(S3Response::new(output))
 }
 
 pub(super) async fn part(
@@ -227,15 +234,25 @@ pub(super) async fn part(
         .take()
         .ok_or_else(|| s3_error!(InvalidRequest))?;
 
-    let facts = storage
-        .0
-        .upload_part_http(identity, operation, body::Upload::new(body), move || {
-            integrity.finish()
+    #[cfg(feature = "testing")]
+    crate::testing::Record::part(&request.extensions, Some(operation.part_number));
+
+    let dispatch = Dispatch::new(&request.extensions);
+
+    let facts = dispatch
+        .upload(body, |body| {
+            storage
+                .0
+                .upload_part_http(identity, operation, body, move || integrity.finish())
         })
-        .await
-        .map_err(|error| error::operation(&error))?;
+        .await?;
 
     let facts = output::put(&facts)?;
+
+    #[cfg(feature = "testing")]
+    if let Some(record) = &dispatch.record {
+        record.upload_succeeded();
+    }
 
     Ok(S3Response::new(dto::UploadPartOutput {
         e_tag: facts.e_tag,
@@ -304,15 +321,23 @@ pub(super) async fn copy(
             .map_err(|_| s3_error!(InvalidArgument))?,
     };
 
+    #[cfg(feature = "testing")]
+    crate::testing::Record::part(&request.extensions, Some(operation.part_number));
+
     let connection = storage.0.clone();
     let progress = mikrio_core::WorkProgress::default();
     let worker_progress = progress.clone();
 
+    let dispatch = Dispatch::new(&request.extensions);
+
     let work = async move {
-        let result = connection
-            .upload_part_copy_http_with_progress(identity, operation, worker_progress)
-            .await
-            .map_err(|error| error::operation(&error))?;
+        let result = dispatch
+            .run(connection.upload_part_copy_http_with_progress(
+                identity,
+                operation,
+                worker_progress,
+            ))
+            .await?;
 
         let facts = output::put(&result.facts)?;
 
@@ -331,7 +356,7 @@ pub(super) async fn copy(
         })
     };
 
-    let output = match super::progress::admit(work, &progress).await? {
+    let output = match super::progress::admit(work, &progress, &request.extensions).await? {
         super::progress::Admitted::Complete(output) => output,
         super::progress::Admitted::Running(future) => dto::UploadPartCopyOutput {
             future: Some(future),
@@ -351,9 +376,8 @@ pub(super) async fn abort(
     Integrity::bodyless(&request)?;
     let input = &request.input;
 
-    storage
-        .0
-        .abort_multipart_upload_http(
+    Dispatch::new(&request.extensions)
+        .run(storage.0.abort_multipart_upload_http(
             identity,
             upload(
                 &input.bucket,
@@ -361,9 +385,8 @@ pub(super) async fn abort(
                 &input.upload_id,
                 &request.headers,
             )?,
-        )
-        .await
-        .map_err(|error| error::operation(&error))?;
+        ))
+        .await?;
 
     Ok(S3Response::new(dto::AbortMultipartUploadOutput::default()))
 }

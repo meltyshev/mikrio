@@ -82,11 +82,22 @@ pub(super) async fn delete(
         objects,
     };
 
-    let result = storage
-        .0
-        .delete_objects_http(identity, batch)
-        .await
-        .map_err(|failure| error::operation(&failure.error))?;
+    #[cfg(feature = "testing")]
+    let record = request.extensions.get::<crate::testing::Record>();
+
+    #[cfg(feature = "testing")]
+    if let Some(record) = record {
+        record.dispatch().await?;
+    }
+
+    let result = storage.0.delete_objects_http(identity, batch).await;
+
+    #[cfg(feature = "testing")]
+    if let Some(record) = record {
+        record.batch(&result);
+    }
+
+    let result = result.map_err(|failure| error::operation(&failure.error))?;
 
     let mut output = DeleteObjectsOutput::default();
     let mut deleted = Vec::new();

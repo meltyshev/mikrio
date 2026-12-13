@@ -335,6 +335,7 @@ fn signed_chunks_require_the_complete_ordered_signature_chain() -> TestResult {
         }
 
         for mode in [
+            "signed-oversized",
             "signed-bad-data",
             "signed-reordered",
             "signed-bad-completion",

@@ -38,6 +38,18 @@ class ReleaseTests(unittest.TestCase):
             "name": "@mikrio/node",
             "version": "0.1.0",
             "optionalDependencies": optional_dependencies("0.1.0"),
+            "exports": {
+                "./testing": {
+                    "import": {
+                        "types": "./dist/testing.d.mts",
+                        "default": "./dist/testing.mjs",
+                    },
+                    "require": {
+                        "types": "./dist/testing.d.cts",
+                        "default": "./dist/testing.cjs",
+                    },
+                }
+            },
         }
 
         contents = {
@@ -51,6 +63,10 @@ class ReleaseTests(unittest.TestCase):
                 "dist/index.d.cts",
                 "dist/index.d.mts",
                 "dist/targets.json",
+                "dist/testing.cjs",
+                "dist/testing.mjs",
+                "dist/testing.d.cts",
+                "dist/testing.d.mts",
             )
         }
 
@@ -62,7 +78,14 @@ class ReleaseTests(unittest.TestCase):
             {"kind": "npm", "name": "@mikrio/node"},
         )
 
-        for change in ("name", "filename", "dependency", "declarations"):
+        for change in (
+            "name",
+            "filename",
+            "dependency",
+            "declarations",
+            "testing",
+            "exports",
+        ):
             with self.subTest(change=change):
                 changed = dict(contents)
                 filename = path
@@ -77,6 +100,12 @@ class ReleaseTests(unittest.TestCase):
                     changed["package/package.json"] = json.dumps(
                         manifest
                         | {"optionalDependencies": optional_dependencies("0.1.1")}
+                    ).encode()
+                elif change == "testing":
+                    del changed["package/dist/testing.d.mts"]
+                elif change == "exports":
+                    changed["package/package.json"] = json.dumps(
+                        manifest | {"exports": {}}
                     ).encode()
                 else:
                     del changed["package/dist/index.d.cts"]
@@ -165,6 +194,10 @@ class ReleaseTests(unittest.TestCase):
                     "mikrio/__init__.py": b"",
                     "mikrio/__init__.pyi": b"",
                     "mikrio/py.typed": b"",
+                    "mikrio/_native.pyi": b"",
+                    "mikrio/testing/__init__.py": b"",
+                    "mikrio/testing/__init__.pyi": b"",
+                    "mikrio/testing/pytest.py": b"",
                     "mikrio/THIRD_PARTY_LICENSES.txt": b"notices",
                     "mikrio/_native.abi3.so": bytes(payload),
                     "mikrio/libmikrio_sqlite3.so": bytes(payload),
@@ -184,6 +217,31 @@ class ReleaseTests(unittest.TestCase):
                     release.inspect_wheel(path, "0.1.0"),
                     {"kind": "pypi", "name": "mikrio", "target": target},
                 )
+
+                del contents["mikrio/testing/pytest.py"]
+
+                with zipfile.ZipFile(path, "w") as archive:
+                    for name, content in contents.items():
+                        archive.writestr(name, content)
+
+                with self.assertRaisesRegex(ValueError, "missing package"):
+                    release.inspect_wheel(path, "0.1.0")
+
+    def test_sdist_requires_both_python_and_native_fixture_sources(self) -> None:
+        prefix = "mikrio-0.1.0/"
+        contents = {prefix + "PKG-INFO": b"Name: mikrio\nVersion: 0.1.0\n"}
+
+        for module in release.PYTHON_MODULES:
+            contents[prefix + "packages/python/" + module] = b"module"
+
+        for crate in ("mikrio-python", "mikrio", "mikrio-http"):
+            contents[prefix + f"crates/{crate}/src/testing.rs"] = b"native"
+
+        with self.assertRaisesRegex(ValueError, "missing fixture"):
+            release.inspect_sdist(contents, "0.1.0")
+
+        contents[prefix + "crates/mikrio-python/src/testing/values.rs"] = b"native"
+        self.assertEqual(release.inspect_sdist(contents, "0.1.0")["target"], "source")
 
     def test_native_npm_package_requires_matching_receipt_and_libc(self) -> None:
         payload = bytearray(64)

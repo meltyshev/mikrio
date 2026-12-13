@@ -8,21 +8,21 @@ use std::time::Duration;
 use crate::{HostError, HostRuntime, check_process, contain};
 
 /// Detached native shutdown result, shared without copying its error chain.
-pub type CloseOutcome<E = mikrio::StorageError> = Result<Result<(), E>, HostError>;
+pub type CloseOutcome<E = mikrio::StorageError, T = ()> = Result<Result<T, E>, HostError>;
 
 /// Synchronous-host ownership of one close attempt. Core still owns the actual
 /// connection state machine. Completed failure permits a new attempt; success
 /// remains available to repeated callers. No ordinary-call permit is needed.
-pub struct CloseGate<E = mikrio::StorageError> {
-    attempt: Mutex<Option<Arc<Attempt<E>>>>,
+pub struct CloseGate<E = mikrio::StorageError, T = ()> {
+    attempt: Mutex<Option<Arc<Attempt<E, T>>>>,
 }
 
-struct Attempt<E> {
-    result: Mutex<Option<Arc<CloseOutcome<E>>>>,
+struct Attempt<E, T> {
+    result: Mutex<Option<Arc<CloseOutcome<E, T>>>>,
     completed: Condvar,
 }
 
-impl<E> Default for CloseGate<E> {
+impl<E, T> Default for CloseGate<E, T> {
     fn default() -> Self {
         Self {
             attempt: Mutex::new(None),
@@ -30,7 +30,7 @@ impl<E> Default for CloseGate<E> {
     }
 }
 
-impl<E> Default for Attempt<E> {
+impl<E, T> Default for Attempt<E, T> {
     fn default() -> Self {
         Self {
             result: Mutex::new(None),
@@ -39,15 +39,19 @@ impl<E> Default for Attempt<E> {
     }
 }
 
-impl<E: Send + Sync + 'static> CloseGate<E> {
+impl<E: Send + Sync + 'static, T: Send + Sync + 'static> CloseGate<E, T> {
     /// Join shutdown or submit its single owned future on the existing runtime.
     /// The supplied future is dropped without polling when joining an attempt.
     ///
     /// # Errors
     /// Refuses inherited state and reports poisoned host coordination state.
-    pub fn begin<F>(&self, runtime: &Arc<HostRuntime>, future: F) -> Result<CloseWait<E>, HostError>
+    pub fn begin<F>(
+        &self,
+        runtime: &Arc<HostRuntime>,
+        future: F,
+    ) -> Result<CloseWait<E, T>, HostError>
     where
-        F: Future<Output = Result<(), E>> + Send + 'static,
+        F: Future<Output = Result<T, E>> + Send + 'static,
     {
         check_process()?;
 
@@ -58,7 +62,7 @@ impl<E: Send + Sync + 'static> CloseGate<E> {
 
             let can_retry = result
                 .as_ref()
-                .is_some_and(|outcome| !matches!(outcome.as_ref(), Ok(Ok(()))));
+                .is_some_and(|outcome| !matches!(outcome.as_ref(), Ok(Ok(_))));
 
             if !can_retry {
                 return Ok(CloseWait(Arc::clone(attempt)));
@@ -82,8 +86,8 @@ impl<E: Send + Sync + 'static> CloseGate<E> {
     }
 }
 
-impl<E> Attempt<E> {
-    fn finish(&self, outcome: CloseOutcome<E>) {
+impl<E, T> Attempt<E, T> {
+    fn finish(&self, outcome: CloseOutcome<E, T>) {
         match self.result.lock() {
             Ok(mut result) => *result = Some(Arc::new(outcome)),
             Err(poison) => {
@@ -98,16 +102,16 @@ impl<E> Attempt<E> {
 }
 
 /// An interruptible wait on shared shutdown. Drop releases only this waiter.
-pub struct CloseWait<E = mikrio::StorageError>(Arc<Attempt<E>>);
+pub struct CloseWait<E = mikrio::StorageError, T = ()>(Arc<Attempt<E, T>>);
 
-impl<E> CloseWait<E> {
+impl<E, T> CloseWait<E, T> {
     /// Wait outside the interpreter for one interval, then let it check signals.
     /// `None` means the interval elapsed. A completed outcome remains available
     /// to this waiter even if a later caller retries a failed attempt.
     ///
     /// # Errors
     /// Refuses inherited process state or poisoned host coordination state.
-    pub fn wait(&self, interval: Duration) -> Result<Option<Arc<CloseOutcome<E>>>, HostError> {
+    pub fn wait(&self, interval: Duration) -> Result<Option<Arc<CloseOutcome<E, T>>>, HostError> {
         check_process()?;
 
         let result = self.0.result.lock().map_err(|_| poisoned())?;

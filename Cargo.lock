@@ -775,6 +775,7 @@ dependencies = [
  "mikrio-build",
  "mikrio-core",
  "mikrio-http",
+ "serde_json",
  "sha2",
  "tokio",
 ]
@@ -857,6 +858,7 @@ dependencies = [
  "mikrio-hyper-util",
  "mikrio-rusqlite",
  "mikrio-s3s",
+ "serde",
  "serde_json",
  "time",
  "tokio",
@@ -916,6 +918,7 @@ dependencies = [
  "napi",
  "napi-build",
  "napi-derive",
+ "serde_json",
  "tokio",
 ]
 
@@ -929,6 +932,7 @@ dependencies = [
  "mikrio-core",
  "mikrio-embed",
  "pyo3",
+ "serde_json",
  "tokio",
 ]
 

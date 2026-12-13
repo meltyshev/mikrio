@@ -1,0 +1,75 @@
+name: Set up Java, Gradle, .NET, and the AWS CLI
+description: Install the pinned versions for S3 client tests
+
+runs:
+  using: composite
+  steps:
+    - name: Verify and install client tools
+      shell: bash
+      working-directory: ${{ runner.temp }}
+      env:
+        AWS_CLI_VERSION: 2.42.5
+        DOTNET_SDK_VERSION: 10.0.405
+        GRADLE_VERSION: 9.9.3
+        JDK_VERSION: 21.0.13.1
+        JDK_BUILD: "2"
+      run: |
+        case "$RUNNER_OS-$RUNNER_ARCH" in
+          Linux-X64)
+            jdk_platform=x64_linux
+            jdk_home="$PWD/jdk"
+            jdk_sha256=bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e
+            dotnet_platform=linux-x64
+            dotnet_sha512=04194d97c08e371b9a91fa0617ad23dc6b228d3f7c776201c01af1433d569f95f3f30c88c6617c3bbc70f54eb8b4c4333a8b02bdb3ec80fb684dce54e2a37da5
+
+            curl --fail --location --output aws.zip \
+              "https://awscli.amazonaws.com/awscli-exe-linux-x86_64-$AWS_CLI_VERSION.zip"
+            echo "7694a5b0bdd31ddccdbe9c103849cfe1a2aa4b4768e803a50ae94610aa970800  aws.zip" | shasum -a 256 -c -
+            unzip -q aws.zip
+            aws_bin="$PWD/aws/dist"
+            ;;
+          macOS-ARM64)
+            jdk_platform=aarch64_mac
+            jdk_home="$PWD/jdk/Contents/Home"
+            jdk_sha256=48067f2b7c958ed104a9d8a5749be7d25220b0a356b4d2d1bcfaab3e16ad0b14
+            dotnet_platform=osx-arm64
+            dotnet_sha512=4930fde3d05c805ea811953d18fdad639dc5b06d865a24a5cbfa19552ec136b5cd30795d73c9cac5df4ec7e3f8c9236df154d2edb3ee3adbee0156f674cf4543
+
+            curl --fail --location --output aws.pkg \
+              "https://awscli.amazonaws.com/AWSCLIV2-$AWS_CLI_VERSION.pkg"
+            echo "9f69f236d7ceb66945c83daa39f95b692c7a6ad8da73bed67d570ee3cfe503d0  aws.pkg" | shasum -a 256 -c -
+            pkgutil --check-signature aws.pkg
+            pkgutil --expand-full aws.pkg aws
+            aws_bin="$PWD/aws/aws-cli.pkg/Payload/aws-cli"
+            ;;
+          *)
+            echo "Unsupported runner: $RUNNER_OS-$RUNNER_ARCH" >&2
+            exit 1
+            ;;
+        esac
+
+        jdk_archive="OpenJDK21U-jdk_${jdk_platform}_hotspot_${JDK_VERSION}_$JDK_BUILD.tar.gz"
+        curl --fail --location --output jdk.tar.gz \
+          "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-$JDK_VERSION%2B$JDK_BUILD/$jdk_archive"
+        echo "$jdk_sha256  jdk.tar.gz" | shasum -a 256 -c -
+        mkdir jdk
+        tar -xzf jdk.tar.gz -C jdk --strip-components=1
+
+        curl --fail --location --output dotnet.tar.gz \
+          "https://builds.dotnet.microsoft.com/dotnet/Sdk/$DOTNET_SDK_VERSION/dotnet-sdk-$DOTNET_SDK_VERSION-$dotnet_platform.tar.gz"
+        echo "$dotnet_sha512  dotnet.tar.gz" | shasum -a 512 -c -
+        mkdir dotnet
+        tar -xzf dotnet.tar.gz -C dotnet
+
+        curl --fail --location --output gradle.zip \
+          "https://services.gradle.org/distributions/gradle-$GRADLE_VERSION-bin.zip"
+        echo "4f2135b741f272acc88c168a52202a0a63fceee0cd61ee753da79694cd2b1e4b  gradle.zip" | shasum -a 256 -c -
+        unzip -q gradle.zip
+
+        {
+          echo "JAVA_HOME=$jdk_home"
+          echo "DOTNET_ROOT=$PWD/dotnet"
+          echo "DOTNET_CLI_TELEMETRY_OPTOUT=1"
+          echo "DOTNET_NOLOGO=1"
+        } >> "$GITHUB_ENV"
+        printf '%s\n' "$jdk_home/bin" "$PWD/gradle-$GRADLE_VERSION/bin" "$PWD/dotnet" "$aws_bin" >> "$GITHUB_PATH"

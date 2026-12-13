@@ -3,7 +3,6 @@
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, Output, Stdio};
-#[cfg(unix)]
 use std::sync::mpsc::{self, Receiver};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -127,7 +126,6 @@ pub(super) fn one_line(bytes: &[u8]) -> TestResult<Value> {
 
 pub(super) struct Process {
     child: Child,
-    #[cfg(unix)]
     lines: Receiver<Vec<u8>>,
     #[cfg(unix)]
     diagnostics: Receiver<Vec<u8>>,
@@ -137,7 +135,7 @@ pub(super) struct Process {
 
 impl Process {
     pub(super) fn spawn(command: Command) -> io::Result<Self> {
-        Self::spawn_with_stdout(command, Stdio::piped())
+        Self::spawn_with_output(command, Stdio::piped(), Stdio::piped())
     }
 
     #[cfg(unix)]
@@ -147,19 +145,17 @@ impl Process {
 
         let (writer, reader) = UnixStream::pair()?;
         drop(reader);
-        Self::spawn_with_stdout(command, Stdio::from(OwnedFd::from(writer)))
+        Self::spawn_with_output(command, Stdio::from(OwnedFd::from(writer)), Stdio::piped())
     }
 
-    fn spawn_with_stdout(mut command: Command, stdout: Stdio) -> io::Result<Self> {
-        let mut child = command.stdout(stdout).stderr(Stdio::piped()).spawn()?;
+    pub(super) fn spawn_with_output(
+        mut command: Command,
+        stdout: Stdio,
+        stderr: Stdio,
+    ) -> io::Result<Self> {
+        let mut child = command.stdout(stdout).stderr(stderr).spawn()?;
         let stdout = child.stdout.take();
-
-        let stderr = child
-            .stderr
-            .take()
-            .ok_or_else(|| io::Error::other("missing stderr pipe"))?;
-
-        #[cfg(unix)]
+        let stderr = child.stderr.take();
         let (sender, lines) = mpsc::channel();
 
         let stdout = std::thread::spawn(move || {
@@ -178,7 +174,6 @@ impl Process {
                 }
 
                 bytes.extend_from_slice(&line);
-                #[cfg(unix)]
                 let _delivery = sender.send(line);
             }
         });
@@ -187,6 +182,10 @@ impl Process {
         let (diagnostic_sender, diagnostics) = mpsc::channel();
 
         let stderr = std::thread::spawn(move || {
+            let Some(stderr) = stderr else {
+                return Ok(Vec::new());
+            };
+
             let mut bytes = Vec::new();
             let mut reader = BufReader::new(stderr.take(4 * 1024 * 1024));
 
@@ -207,7 +206,6 @@ impl Process {
 
         Ok(Self {
             child,
-            #[cfg(unix)]
             lines,
             #[cfg(unix)]
             diagnostics,
@@ -223,10 +221,22 @@ impl Process {
 
     #[cfg(unix)]
     pub(super) fn ready(&self) -> TestResult<Value> {
-        let record = one_line(&self.lines.recv_timeout(DEADLINE)?)?;
+        let record = self.line()?;
         assert_eq!(record["schemaVersion"], 1);
         assert_eq!(record["event"], "ready");
         Ok(record)
+    }
+
+    pub(super) fn line(&self) -> TestResult<Value> {
+        one_line(&self.lines.recv_timeout(DEADLINE)?)
+    }
+
+    pub(super) fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.child
+            .stdin
+            .as_mut()
+            .ok_or_else(|| io::Error::other("missing input pipe"))?
+            .write_all(bytes)
     }
 
     pub(super) fn input(&mut self, bytes: &[u8]) -> io::Result<()> {

@@ -8,6 +8,9 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+testing = ["rustix/process", "windows-sys/Win32_Security_Authorization"]
+
 [dependencies]
 base64-simd.workspace = true
 crc-fast.workspace = true

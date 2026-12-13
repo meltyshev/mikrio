@@ -35,6 +35,9 @@ mod buckets;
 mod configuration;
 #[path = "listener/disclosure.rs"]
 mod disclosure;
+#[cfg(feature = "testing")]
+#[path = "listener/loss.rs"]
+mod loss;
 #[path = "listener/namespace.rs"]
 mod namespace;
 #[path = "listener/reauthorization.rs"]

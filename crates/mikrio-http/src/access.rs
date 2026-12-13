@@ -80,6 +80,22 @@ impl S3Auth for Access {
 #[async_trait::async_trait]
 impl S3Access for Access {
     async fn check(&self, cx: &mut S3AccessContext<'_>) -> S3Result<()> {
+        #[cfg(feature = "testing")]
+        let record = cx.extensions_mut().get::<crate::testing::Record>().cloned();
+
+        #[cfg(feature = "testing")]
+        if let Some(record) = &record {
+            let path = cx.s3_path();
+
+            let (bucket, key) = path
+                .as_object()
+                .map_or((path.as_bucket(), None), |(bucket, key)| {
+                    (Some(bucket), Some(key))
+                });
+
+            record.route(cx.s3_op().name(), bucket, key);
+        }
+
         let signing = REQUEST_KEY
             .try_with(|slot| slot.borrow_mut().take())
             .map_err(|_| s3_error!(InternalError))?;
@@ -87,6 +103,15 @@ impl S3Access for Access {
         let identity = match (cx.credentials(), signing) {
             (None, None) => HttpIdentity::anonymous(),
             (Some(credentials), Some((key, signing))) if credentials.access_key == key => {
+                #[cfg(feature = "testing")]
+                if let Some(record) = &record
+                    && cx.s3_op().name() != "PostObject"
+                    && let Some(bootstrap) = &self.bootstrap
+                    && bootstrap.access_key_id() == key
+                {
+                    record.mark_eligible();
+                }
+
                 signing.verified()
             }
             _ => return Err(s3_error!(AccessDenied)),
@@ -151,49 +176,7 @@ impl S3Access for Access {
         }
 
         if !observations {
-            if !matches!(
-                cx.s3_op().name(),
-                "GetObject"
-                    | "CopyObject"
-                    | "CreateMultipartUpload"
-                    | "UploadPart"
-                    | "UploadPartCopy"
-                    | "GetObjectAttributes"
-                    | "CompleteMultipartUpload"
-                    | "AbortMultipartUpload"
-                    | "ListParts"
-                    | "ListMultipartUploads"
-                    | "HeadObject"
-                    | "PutObject"
-                    | "DeleteObject"
-                    | "DeleteObjects"
-                    | "CreateBucket"
-                    | "HeadBucket"
-                    | "ListObjectsV2"
-                    | "ListBuckets"
-                    | "GetBucketLocation"
-                    | "DeleteBucket"
-                    | "PutBucketLifecycleConfiguration"
-                    | "GetBucketLifecycleConfiguration"
-                    | "DeleteBucketLifecycle"
-                    | "PutBucketCors"
-                    | "GetBucketCors"
-                    | "DeleteBucketCors"
-                    | "PutBucketPolicy"
-                    | "GetBucketPolicy"
-                    | "DeleteBucketPolicy"
-                    | "GetBucketPolicyStatus"
-                    | "PutPublicAccessBlock"
-                    | "GetPublicAccessBlock"
-                    | "DeletePublicAccessBlock"
-                    | "PutBucketOwnershipControls"
-                    | "GetBucketOwnershipControls"
-                    | "GetBucketAcl"
-                    | "GetObjectAcl"
-                    | "GetObjectTagging"
-                    | "PutObjectTagging"
-                    | "DeleteObjectTagging"
-            ) {
+            if !supported(cx.s3_op().name()) {
                 return Err(s3_error!(NotImplemented));
             }
 
@@ -302,6 +285,12 @@ impl S3Access for Access {
     ) -> S3Result<()> {
         let input = &request.input;
         validate_names(&input.bucket, &input.key)?;
+
+        #[cfg(feature = "testing")]
+        if let Some(record) = request.extensions.get::<crate::testing::Record>() {
+            record.route("PostObject", Some(&input.bucket), Some(&input.key));
+        }
+
         validate_metadata(input.metadata.as_ref())?;
 
         Representation::new(RepresentationInput {
@@ -323,6 +312,60 @@ impl S3Access for Access {
         // inside the existing PUT reservation and publication transactions.
         Ok(())
     }
+}
+
+pub(super) fn supported(operation: &str) -> bool {
+    mutation(operation)
+        || matches!(
+            operation,
+            "GetObject"
+                | "GetObjectAttributes"
+                | "ListParts"
+                | "ListMultipartUploads"
+                | "HeadObject"
+                | "HeadBucket"
+                | "ListObjectsV2"
+                | "ListBuckets"
+                | "GetBucketLocation"
+                | "GetBucketLifecycleConfiguration"
+                | "GetBucketCors"
+                | "GetBucketPolicy"
+                | "GetBucketPolicyStatus"
+                | "GetPublicAccessBlock"
+                | "GetBucketOwnershipControls"
+                | "GetBucketAcl"
+                | "GetObjectAcl"
+                | "GetObjectTagging"
+        )
+}
+
+pub(super) fn mutation(operation: &str) -> bool {
+    matches!(
+        operation,
+        "PutObject"
+            | "PostObject"
+            | "DeleteObject"
+            | "DeleteObjects"
+            | "CopyObject"
+            | "CreateMultipartUpload"
+            | "UploadPart"
+            | "UploadPartCopy"
+            | "CompleteMultipartUpload"
+            | "AbortMultipartUpload"
+            | "CreateBucket"
+            | "DeleteBucket"
+            | "PutBucketCors"
+            | "DeleteBucketCors"
+            | "PutBucketLifecycleConfiguration"
+            | "DeleteBucketLifecycle"
+            | "PutBucketPolicy"
+            | "DeleteBucketPolicy"
+            | "PutPublicAccessBlock"
+            | "DeletePublicAccessBlock"
+            | "PutBucketOwnershipControls"
+            | "PutObjectTagging"
+            | "DeleteObjectTagging"
+    )
 }
 
 pub(super) fn expected_owner(headers: &http::HeaderMap) -> S3Result<Option<&str>> {

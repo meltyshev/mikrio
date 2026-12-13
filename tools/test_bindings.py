@@ -5,17 +5,27 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import platform
 import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 from pathlib import Path
 
 from tools.artifacts import ROOT
 from tools.build import run as build_run
 from tools.native_runtime import retain_native, runtime_from_build
 from tools.node_packages import PUBLIC_PACKAGE_NAME, targets
+from tools.qualification import run_sdk_tests
+from tools.test_recipes import (
+    attachment_recipes,
+    install_node,
+    node_recipe,
+    python_recipe,
+)
+from tools.version import current
 
 
 def environment() -> dict[str, str]:
@@ -26,6 +36,7 @@ def environment() -> dict[str, str]:
         if name.startswith(("DYLD_", "LD_")) or name in {
             "PYTHONPATH",
             "PYTHONHOME",
+            "PYTHONOPTIMIZE",
             "NODE_OPTIONS",
             "NODE_PATH",
             "PYTEST_ADDOPTS",
@@ -42,7 +53,7 @@ def environment() -> dict[str, str]:
 
 def run(command: list[str], directory: Path, env: dict[str, str]) -> None:
     print("+ " + " ".join(command), flush=True)
-    subprocess.run(command, cwd=directory, env=env, check=True)
+    subprocess.run(command, cwd=directory, env=env, check=True, timeout=1800)
 
 
 def build_probes(kind: str, directory: Path, python: str) -> dict[str, Path]:
@@ -100,10 +111,235 @@ def build_probes(kind: str, directory: Path, python: str) -> dict[str, Path]:
     return result
 
 
-def run_python_tests(wheel: Path, uv: str, selected: list[str], probes: bool) -> None:
+def isolated_environment(directory: Path) -> dict[str, str]:
+    """Isolate installed clients from shared credentials and proxy settings."""
+
+    env = {
+        key: value
+        for key, value in environment().items()
+        if not key.upper().startswith("AWS_") and not key.upper().endswith("_PROXY")
+    }
+
+    env.update(
+        AWS_CONFIG_FILE=str(directory / "empty-config"),
+        AWS_SHARED_CREDENTIALS_FILE=str(directory / "empty-credentials"),
+        AWS_EC2_METADATA_DISABLED="true",
+        BOTO_CONFIG=os.devnull,
+        MIKRIO_PREVIEW_VERSION=current(),
+    )
+
+    for name in ("MIKRIO_PREVIEW_RESULTS", "MIKRIO_PLATFORM_RESULTS"):
+        if name in env:
+            env[name] = str(Path(env[name]).resolve())
+
+    return env
+
+
+def run_python_sdk(
+    directory: Path, python: Path, uv: str, sdk: bool, recipes: list[str]
+) -> None:
+    env = isolated_environment(directory)
+    env.pop("VIRTUAL_ENV", None)
+    env["UV_PROJECT_ENVIRONMENT"] = str(directory / "venv")
+
+    # Use the same cache as the locked installs, preserving the installed wheel.
+    if "UV_CACHE_DIR" not in os.environ:
+        env.pop("UV_CACHE_DIR")
+
+    projects = ["tests/sdk/python"]
+
+    if sdk:
+        projects.append("packages/python")
+
+    if recipes:
+        projects.append("tests/sdk/pytest")
+
+    for project in projects:
+        run(
+            [
+                uv,
+                "sync",
+                "--project",
+                str(ROOT / project),
+                "--python",
+                str(python),
+                "--inexact",
+                "--offline",
+                "--locked",
+                "--no-install-project",
+                "--no-build",
+            ],
+            directory,
+            env,
+        )
+
+    if recipes:
+        shutil.copy2(ROOT / "tests/sdk/pytest/test_workers.py", directory)
+
+    for runner in recipes:
+        python_recipe(directory, python, env, runner)
+
+    if not sdk:
+        return
+
+    for name in (
+        "conditional_write.py",
+        "fixture_client.py",
+        "scenario.py",
+        "observations.py",
+        "qualification.json",
+        "test_embedded.py",
+        "test_preview_lifecycle.py",
+    ):
+        shutil.copy2(ROOT / "tests/sdk" / name, directory / name)
+
+    shutil.copy2(ROOT / "examples/python/test_s3_fixture.py", directory)
+
+    run_sdk_tests(
+        [str(python), "-I", "-m", "unittest", "discover", "-p", "test_s3_fixture.py"],
+        directory,
+        env,
+        "unittest",
+        expected=1,
+    )
+
+    lifecycle = "test_preview_lifecycle.LifecycleTests"
+
+    if env.get("MIKRIO_PREVIEW_LONG") != "1":
+        lifecycle += ".test_concurrent_conditional_writers"
+
+    run_sdk_tests(
+        [str(python), "-m", "unittest", "test_embedded", lifecycle],
+        directory,
+        env,
+        "unittest",
+    )
+
+    run_sdk_tests(
+        [str(python), "-m", "pytest", "-q", "--disable-warnings", "plugin_cases.py"],
+        directory,
+        env,
+        "pytest",
+    )
+
+    run(
+        [str(python), "-m", "mypy", "--strict", "test_testing.py", "plugin_cases.py"],
+        directory,
+        env,
+    )
+
+
+def run_node_sdk(
+    directory: Path, node: str, pnpm: str, sdk: bool, recipes: list[str]
+) -> None:
+    # The SDK project resolves the installed wrapper from its parent. Its
+    # compiler and runtime see no source-workspace package links or paths.
+    env = isolated_environment(directory)
+    project = ROOT / "tests/sdk/node"
+    consumer = install_node("node", directory, pnpm, env)
+    # Keep the SDK project's strict settings. Its checkout-only path mapping
+    # must not substitute local declarations for the installed package.
+    config = json.loads((project / "tsconfig.json").read_text(encoding="utf-8"))
+    del config["compilerOptions"]["paths"]
+    (consumer / "tsconfig.json").write_text(json.dumps(config), encoding="utf-8")
+    (consumer / "src").mkdir()
+
+    for name in (
+        "framework.mts",
+        "embedded.test.mts",
+        "scenario.mts",
+        "pipe.mts",
+        "fixture-worker.mts",
+    ):
+        shutil.copy2(project / "src" / name, consumer / "src")
+
+    run(
+        [
+            node,
+            str(ROOT / "node_modules/typescript-compiler/bin/tsc"),
+            "-p",
+            "tsconfig.json",
+            "--typeRoots",
+            str(ROOT / "node_modules/@types"),
+        ],
+        consumer,
+        env,
+    )
+
+    installed = json.loads(
+        (consumer / "node_modules/@aws-sdk/client-s3/package.json").read_bytes()
+    )
+
+    version = (
+        subprocess.check_output([node, "--version"], encoding="ascii")
+        .strip()
+        .removeprefix("v")
+    )
+
+    for runner in recipes:
+        node_recipe(consumer, node, pnpm, env, runner, installed["version"], version)
+
+    if not sdk:
+        return
+
+    shutil.copy2(ROOT / "examples/node/test-s3-fixture.mjs", consumer)
+
+    run_sdk_tests(
+        [
+            node,
+            "--no-global-search-paths",
+            "--test",
+            "--test-reporter=tap",
+            "test-s3-fixture.mjs",
+        ],
+        consumer,
+        env,
+        "node",
+        expected=1,
+    )
+
+    run_sdk_tests(
+        [
+            node,
+            "--no-global-search-paths",
+            "--test",
+            "--test-reporter=tap",
+            "node/dist/embedded.test.mjs",
+        ],
+        directory,
+        env,
+        "node",
+    )
+
+    for name in ("observations.py", "qualification.json"):
+        shutil.copy2(ROOT / "tests/sdk" / name, directory)
+
+    run(
+        [
+            sys.executable,
+            "observations.py",
+            node,
+            "node/dist/pipe.mjs",
+            installed["version"],
+            version,
+        ],
+        directory,
+        env,
+    )
+
+
+def run_python_tests(
+    wheel: Path,
+    uv: str,
+    selected: list[str],
+    probes: bool,
+    sdk: bool,
+    recipes: list[str],
+) -> None:
     with tempfile.TemporaryDirectory(prefix="mikrio-python-tests-") as temporary:
         directory = Path(temporary).resolve()
         env = environment()
+        shutil.copytree(ROOT / "examples/scenarios", directory / "scenarios")
         virtualenv = directory / "venv"
         run([uv, "venv", "--python", sys.executable, str(virtualenv)], directory, env)
 
@@ -135,6 +371,10 @@ def run_python_tests(wheel: Path, uv: str, selected: list[str], probes: bool) ->
             ROOT / "tests/bindings/native_guard.py", directory / "native_guard.py"
         )
 
+        if recipes and not (sdk or selected or probes):
+            run_python_sdk(directory, python, uv, sdk, recipes)
+            return
+
         tests = selected or sorted(
             path.name
             for path in test_directory.glob("test_*.py")
@@ -164,9 +404,30 @@ def run_python_tests(wheel: Path, uv: str, selected: list[str], probes: bool) ->
             env,
         )
 
+        if "MIKRIO_PLATFORM_RESULTS" in env:
+            shutil.copy2(ROOT / "tests/contract/http_sigv4.py", directory)
+            shutil.copy2(ROOT / "tests/sdk/installed_fixture.py", directory)
+
+            run(
+                [str(python), "installed_fixture.py"],
+                directory,
+                isolated_environment(directory),
+            )
+
+        if sdk or recipes:
+            run_python_sdk(directory, python, uv, sdk, recipes)
+
 
 def run_node_tests(
-    package: Path, native: Path, node: str, npm: str, selected: list[str], probes: bool
+    package: Path,
+    native: Path,
+    node: str,
+    npm: str,
+    selected: list[str],
+    probes: bool,
+    sdk: bool,
+    pnpm: str,
+    recipes: list[str],
 ) -> None:
     with tempfile.TemporaryDirectory(prefix="mikrio-node-tests-") as temporary:
         directory = Path(temporary).resolve()
@@ -196,6 +457,12 @@ def run_node_tests(
             directory,
             env,
         )
+
+        shutil.copytree(ROOT / "examples/scenarios", directory / "scenarios")
+
+        if recipes and not (sdk or selected or probes):
+            run_node_sdk(directory, node, pnpm, sdk, recipes)
+            return
 
         source = directory / "src"
         source.mkdir()
@@ -281,19 +548,64 @@ def run_node_tests(
         )
 
         with tempfile.TemporaryDirectory(prefix="mikrio-package-controls-") as controls:
-            run(
+            started = time.monotonic()
+
+            child = subprocess.run(
                 [
                     node,
                     "--no-global-search-paths",
                     str(directory / "package-loading.mjs"),
                 ],
-                Path(controls),
-                env,
+                cwd=controls,
+                env=env,
+                capture_output=True,
+                timeout=180,
             )
+
+            expected = ["missing", "wrong-version", "wrong-name", "wrong-public-name"]
+
+            if child.returncode or child.stdout.splitlines() != [
+                f"PASS {case}".encode("ascii") for case in expected
+            ]:
+                raise ValueError("installed Node package controls did not pass")
+
+            if "MIKRIO_PLATFORM_RESULTS" in env:
+                runtime = (
+                    subprocess.check_output([node, "--version"], encoding="ascii")
+                    .strip()
+                    .removeprefix("v")
+                )
+
+                row = dict(
+                    case="A16",
+                    fixture=current(),
+                    runtime=runtime,
+                    platform=platform.system(),
+                    arch=platform.machine(),
+                    client="node",
+                    entry="installed-tarballs",
+                    suite="platform",
+                    checks=expected,
+                    duration_ms=round((time.monotonic() - started) * 1000),
+                    result="pass",
+                )
+
+                with Path(env["MIKRIO_PLATFORM_RESULTS"]).open(
+                    "x", encoding="ascii"
+                ) as output:
+                    json.dump([row], output)
+
+        if sdk or recipes:
+            run_node_sdk(directory, node, pnpm, sdk, recipes)
 
 
 def run_attachment_tests(
-    package: Path, native: Path, node: str, pnpm: str, selected: list[str]
+    package: Path,
+    native: Path,
+    node: str,
+    pnpm: str,
+    selected: list[str],
+    recipes: list[str],
 ) -> None:
     with tempfile.TemporaryDirectory(prefix="mikrio-attachments-") as temporary:
         directory = Path(temporary).resolve() / "consumer"
@@ -363,6 +675,14 @@ def run_attachment_tests(
             directory / "dist/tests/sdk-listener-policy.json",
         )
 
+        if recipes:
+            attachment_recipes(
+                directory, node, pnpm, isolated_environment(directory), recipes
+            )
+
+            if not selected:
+                return
+
         tests = selected or sorted(
             path.name for path in (directory / "dist/tests").glob("*.test.mjs")
         )
@@ -394,7 +714,7 @@ def main() -> None:
 
     parser.add_argument("--uv", default="uv")
     parser.add_argument("--node", default="node")
-    parser.add_argument("--npm", default="npm")
+    parser.add_argument("--npm", default="npm.cmd" if os.name == "nt" else "npm")
     parser.add_argument("--pnpm", default="pnpm")
     parser.add_argument("--test", action="append", default=[])
 
@@ -404,7 +724,32 @@ def main() -> None:
         help="Also build and exercise native stream and diagnostic test extensions",
     )
 
+    parser.add_argument(
+        "--sdk",
+        action="store_true",
+        help="Also test with the locked optional SDK inputs",
+    )
+
+    parser.add_argument(
+        "--recipe",
+        action="append",
+        default=[],
+        help="Run an installed framework recipe",
+    )
+
     arguments = parser.parse_args()
+
+    runners = {
+        "python": {"pytest", "pytest-xdist"},
+        "node": {"vitest", "jest"},
+        "attachments": {"browser", "late-upload"},
+    }
+
+    if len(set(arguments.recipe)) != len(arguments.recipe):
+        parser.error("duplicate recipe")
+
+    if any(name not in runners[arguments.kind] for name in arguments.recipe):
+        parser.error("unexpected framework for this package")
 
     if arguments.kind == "python":
         run_python_tests(
@@ -412,6 +757,8 @@ def main() -> None:
             arguments.uv,
             arguments.test,
             arguments.probes,
+            arguments.sdk,
+            arguments.recipe,
         )
 
         return
@@ -426,6 +773,7 @@ def main() -> None:
             arguments.node,
             arguments.pnpm,
             arguments.test,
+            arguments.recipe,
         )
 
         return
@@ -437,6 +785,9 @@ def main() -> None:
         arguments.npm,
         arguments.test,
         arguments.probes,
+        arguments.sdk,
+        arguments.pnpm,
+        arguments.recipe,
     )
 
 

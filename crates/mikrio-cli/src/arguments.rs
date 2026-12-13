@@ -7,6 +7,8 @@ use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Command};
 
 pub(crate) enum Parsed {
     Display(String),
+    Stdio,
+    Run(ArgMatches),
     Command(Arguments),
 }
 
@@ -47,7 +49,7 @@ pub(crate) fn parse(arguments: &[OsString]) -> Result<Parsed, Rejected> {
 
     let help_navigation = match path.next().and_then(|word| word.to_str()) {
         Some("help") => true,
-        Some("principal" | "access-key" | "policy") => {
+        Some("principal" | "access-key" | "policy" | "test") => {
             path.next().is_some_and(|word| word == "help")
         }
         _ => false,
@@ -91,8 +93,22 @@ pub(crate) fn parse(arguments: &[OsString]) -> Result<Parsed, Rejected> {
         });
     };
 
+    if matches!(command, "test stdio" | "test run") && json_count != 0 {
+        return Err(Rejected {
+            json: true,
+            command: Some(command),
+            message: format!("--json is unavailable with {command}"),
+        });
+    }
+
     while let Some((_, child)) = matches.remove_subcommand() {
         matches = child;
+    }
+
+    match command {
+        "test stdio" => return Ok(Parsed::Stdio),
+        "test run" => return Ok(Parsed::Run(matches)),
+        _ => {}
     }
 
     Ok(Parsed::Command(Arguments {
@@ -121,7 +137,9 @@ fn command_path(arguments: &[OsString]) -> Option<&'static str> {
     match group {
         "init" => Some("init"),
         "serve" => Some("serve"),
-        "principal" | "access-key" | "policy" => match (group, words.next()?.to_str()?) {
+        "principal" | "access-key" | "policy" | "test" => match (group, words.next()?.to_str()?) {
+            ("test", "run") => Some("test run"),
+            ("test", "stdio") => Some("test stdio"),
             ("principal", "create") => Some("principal create"),
             ("principal", "get") => Some("principal get"),
             ("principal", "list") => Some("principal list"),
@@ -141,18 +159,18 @@ fn command_path(arguments: &[OsString]) -> Option<&'static str> {
 }
 
 fn grammar() -> Command {
+    let json = Arg::new("json")
+        .long("json")
+        .global(true)
+        .action(ArgAction::SetTrue)
+        .help("Emit schema 1 JSON results and diagnostics");
+
     Command::new("mikrio")
         .bin_name("mikrio")
         .version(env!("CARGO_PKG_VERSION"))
         .about("Local S3 storage and trusted directory administration")
         .subcommand_required(true)
-        .arg(
-            Arg::new("json")
-                .long("json")
-                .global(true)
-                .action(ArgAction::SetTrue)
-                .help("Emit schema 1 JSON results and diagnostics"),
-        )
+        .arg(json.clone())
         .subcommand(initialization("init", "Initialize or reopen storage and ensure buckets exist"))
         .subcommand(
             initialization("serve", "Serve a foreground S3 listener until shutdown")
@@ -190,7 +208,51 @@ fn grammar() -> Command {
                 .subcommand(policy_target("get", "Read the exact stored policy document"))
                 .subcommand(policy_target("delete", "Delete a policy; an absent policy on an existing target succeeds")),
         )
-        .after_help("All commands require a positional store directory after the complete command path. Administration requires an existing store. Directory access is trusted authority; no HTTP administration or AWS profile discovery. Use -- before a leading-hyphen directory. Exit codes: 0 success, 2 invalid input/configuration, 1 storage/runtime/I/O failure. JSON result output precedes close; also check the exit status.")
+        .subcommand(
+            Command::new("test")
+                .about("Run a disposable S3 fixture")
+                .arg(json.hide(true))
+                .subcommand_required(true)
+                .subcommand(runner())
+                .subcommand(Command::new("stdio")
+                    .about("Control one disposable S3 fixture over private pipes")
+                    .after_help("Use private stdin and stdout for JSON Lines and drain stderr. The open reply contains temporary credentials. Do not log it. Supports open, arm, events, verify and close. No store directory or --json.")),
+        )
+        .after_help("Persistent commands require a positional store directory after the complete command path. Administration requires an existing store. Directory access is trusted authority; no HTTP administration or AWS profile discovery. Use -- before a leading-hyphen directory. Exit codes: 0 success, 2 invalid input/configuration, 1 storage/runtime/I/O failure. test run preserves a failing child's status. JSON result output precedes close; also check the exit status.")
+}
+
+fn runner() -> Command {
+    Command::new("run")
+        .about("Run one program against a disposable S3 fixture")
+        .override_usage("mikrio test run [--bucket NAME ... | --scenario FILE] -- PROGRAM [ARG ...]")
+        .arg(
+            option("bucket", "NAME", "Create an initial bucket (repeatable)")
+                .action(ArgAction::Append)
+                .conflicts_with("scenario"),
+        )
+        .arg(
+            option("scenario", "FILE", "Read a complete JSON scenario (maximum 256 KiB)")
+                .value_parser(clap::value_parser!(std::path::PathBuf)),
+        )
+        .arg(
+            Arg::new("program")
+                .value_name("PROGRAM")
+                .value_parser(clap::value_parser!(OsString))
+                .required(true)
+                .num_args(1..)
+                .last(true)
+                .help("Program and literal arguments after --"),
+        )
+        .after_help(concat!(
+            "One invocation shares one fixture, initially empty without setup flags. ",
+            "Configure your client explicitly from MIKRIO_S3_ENDPOINT, MIKRIO_S3_REGION, ",
+            "MIKRIO_S3_ACCESS_KEY_ID, MIKRIO_S3_SECRET_ACCESS_KEY and MIKRIO_S3_PATH_STYLE=true. ",
+            "The child inherits standard streams. Its environment clears AWS_* and sets ",
+            "AWS_EC2_METADATA_DISABLED=true. This cannot prevent shared configuration reads ",
+            "or other network calls. Keep credentials private. No controller or --json.\n\n",
+            "A failing child keeps its exit status (128 plus signal on Unix, native status on Windows). ",
+            "Otherwise fixture failures exit 1. Invalid input exits 2."
+        ))
 }
 
 fn leaf(name: &'static str, about: &'static str) -> Command {

@@ -32,12 +32,16 @@ is a sequence of independent commits, so failed startup does not undo earlier
 setup.
 
 Run `mikrio --help` and each subcommand's `--help` for the complete arguments.
-All administration commands require an existing recognized store.
+All administration commands require an existing recognized store. The
+experimental [test commands](guides/testing-cli.md) create a disposable store
+and take no store directory.
 
 | Command                           | Purpose                                 |
 | --------------------------------- | --------------------------------------- |
 | `init`                            | Open a store; optionally add buckets    |
 | `serve`                           | Start a foreground S3 listener          |
+| `test run`                        | Run a program with a private endpoint   |
+| `test stdio`                      | Control a fixture over private pipes    |
 | `principal create/get/list`       | Create or inspect identities            |
 | `principal enable/disable/delete` | Control identity lifetime               |
 | `access-key create/list/revoke`   | Manage application credentials          |

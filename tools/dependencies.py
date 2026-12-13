@@ -26,22 +26,18 @@ class CargoPackage:
     checksum: str
 
 
-RELEASE_AGE_EXCEPTIONS: dict[CargoPackage, datetime.datetime] = {
-    # Fixes RUSTSEC-2026-0649 and RUSTSEC-2026-0650. The build script generates
-    # private Rust modules in OUT_DIR. Both locks match the archive and pass cargo-deny.
-    CargoPackage(
-        "serde_json",
-        "1.0.157",
-        "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc",
-    ): datetime.datetime.fromisoformat("2026-12-10T03:08:15.108030+00:00"),
-}
+RELEASE_AGE_EXCEPTIONS: dict[CargoPackage, datetime.datetime] = {}
 
 
 def check(root: Path) -> None:
-    """Check both lockfiles without downloading or executing dependency code."""
+    """Verify all three Cargo locks without downloading or running crate code."""
     packages: set[CargoPackage] = set()
 
-    for path in [root / "Cargo.lock", root / "fuzz/Cargo.lock"]:
+    for path in [
+        root / "Cargo.lock",
+        root / "fuzz/Cargo.lock",
+        root / "tests/sdk/rust/Cargo.lock",
+    ]:
         lock = tomllib.loads(path.read_text(encoding="utf-8"))
 
         for package in lock["package"]:

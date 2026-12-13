@@ -13,6 +13,7 @@ mod multipart;
 mod object_attributes;
 mod object_tagging;
 mod objects;
+mod testing;
 mod upload;
 mod values;
 
@@ -27,6 +28,8 @@ use napi::bindgen_prelude::{JsObjectValue, PromiseRaw, ToNapiValue, Utf16String}
 use napi::{Env, Error, JsError, JsValue, Result, Status};
 use napi_derive::napi;
 use tokio::sync::{Semaphore, watch};
+
+pub use testing::start_s3_test;
 
 static PENDING: Semaphore = Semaphore::const_new(32);
 

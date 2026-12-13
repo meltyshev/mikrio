@@ -291,6 +291,17 @@ def inspect_package(path: Path, version: str, commit: str) -> dict[str, str]:
     return record | inspect_native_archive(path, contents, version, commit)
 
 
+PYTHON_MODULES = {
+    "mikrio/__init__.py",
+    "mikrio/__init__.pyi",
+    "mikrio/_native.pyi",
+    "mikrio/py.typed",
+    "mikrio/testing/__init__.py",
+    "mikrio/testing/__init__.pyi",
+    "mikrio/testing/pytest.py",
+}
+
+
 def inspect_wheel(path: Path, version: str) -> dict[str, str]:
     target = parse_wheel_target(path, version)
 
@@ -302,10 +313,7 @@ def inspect_wheel(path: Path, version: str) -> dict[str, str]:
         if metadata["Name"] != "mikrio" or metadata["Version"] != version:
             raise ValueError("wheel metadata does not match its filename")
 
-        required = {
-            "mikrio/__init__.py",
-            "mikrio/__init__.pyi",
-            "mikrio/py.typed",
+        required = PYTHON_MODULES | {
             "mikrio/THIRD_PARTY_LICENSES.txt",
             f"mikrio-{version}.dist-info/licenses/LICENSE",
             f"mikrio-{version}.dist-info/WHEEL",
@@ -401,10 +409,28 @@ def inspect_npm(path: Path, contents: dict[str, bytes], version: str) -> dict[st
             "index.d.cts",
             "index.d.mts",
             "targets.json",
+            "testing.cjs",
+            "testing.mjs",
+            "testing.d.cts",
+            "testing.d.mts",
         }
 
         if not {"package/dist/" + entry for entry in entries}.issubset(contents):
             raise ValueError("npm wrapper is missing entry points or declarations")
+
+        testing = {
+            "import": {
+                "types": "./dist/testing.d.mts",
+                "default": "./dist/testing.mjs",
+            },
+            "require": {
+                "types": "./dist/testing.d.cts",
+                "default": "./dist/testing.cjs",
+            },
+        }
+
+        if manifest.get("exports", {}).get("./testing") != testing:
+            raise ValueError("npm wrapper has invalid testing exports")
 
         return {"kind": "npm", "name": name}
 
@@ -458,6 +484,17 @@ def inspect_sdist(contents: dict[str, bytes], version: str) -> dict[str, str]:
 
     if metadata["Name"] != "mikrio" or metadata["Version"] != version:
         raise ValueError("sdist metadata differs from the release")
+
+    sources = {
+        "crates/mikrio-python/src/testing.rs",
+        "crates/mikrio-python/src/testing/values.rs",
+        "crates/mikrio/src/testing.rs",
+        "crates/mikrio-http/src/testing.rs",
+        *("packages/python/" + name for name in PYTHON_MODULES),
+    }
+
+    if any(f"mikrio-{version}/{name}" not in contents for name in sources):
+        raise ValueError("sdist is missing fixture sources")
 
     return {"kind": "pypi", "name": "mikrio", "target": "source"}
 

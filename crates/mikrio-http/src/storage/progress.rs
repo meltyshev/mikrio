@@ -13,9 +13,28 @@ pub(super) enum Admitted<T> {
 pub(super) async fn admit<T: Send + 'static>(
     work: impl Future<Output = S3Result<T>> + Send + 'static,
     progress: &WorkProgress,
+    extensions: &http::Extensions,
 ) -> S3Result<Admitted<T>> {
+    #[cfg(not(feature = "testing"))]
+    let _ = extensions;
+
     let mut admitted = progress.subscribe();
-    let mut work: BoxFuture<'static, S3Result<T>> = Box::pin(monitor(work, admitted.clone()));
+    let work = monitor(work, admitted.clone());
+
+    #[cfg(feature = "testing")]
+    let work = {
+        use futures_util::TryFutureExt;
+
+        let record = extensions.get::<crate::testing::Record>().cloned();
+
+        work.inspect_err(move |error| {
+            if let Some(record) = record {
+                record.error(error);
+            }
+        })
+    };
+
+    let mut work: BoxFuture<'static, S3Result<T>> = Box::pin(work);
 
     match select(work.as_mut(), Box::pin(admitted.changed())).await {
         Either::Left((result, _)) => result.map(Admitted::Complete),
@@ -156,11 +175,19 @@ mod tests {
             let progress = WorkProgress::default();
 
             assert!(matches!(
-                admit(async { Ok(7) }, &progress).await.unwrap(),
+                admit(async { Ok(7) }, &progress, &http::Extensions::new())
+                    .await
+                    .unwrap(),
                 Admitted::Complete(7)
             ));
 
-            let result = admit(async { Err::<(), _>(s3_error!(AccessDenied)) }, &progress).await;
+            let result = admit(
+                async { Err::<(), _>(s3_error!(AccessDenied)) },
+                &progress,
+                &http::Extensions::new(),
+            )
+            .await;
+
             assert!(matches!(result, Err(error) if error.code().as_str() == "AccessDenied"));
         });
     }

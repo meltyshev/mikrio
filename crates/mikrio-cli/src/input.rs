@@ -8,7 +8,7 @@ use crate::failure::{Failure, Phase};
 #[cfg(unix)]
 mod unix;
 #[cfg(windows)]
-mod windows;
+pub(crate) mod windows;
 
 const POLICY_LIMIT: usize = 20 * 1024;
 

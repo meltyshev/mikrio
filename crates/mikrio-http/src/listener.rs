@@ -85,6 +85,50 @@ impl Listener {
         public_endpoint: Option<&str>,
         bootstrap: Arc<Bootstrap>,
     ) -> Result<Self, ConnectionError> {
+        Self::bind_inner(
+            connection,
+            host,
+            port,
+            public_endpoint,
+            bootstrap,
+            #[cfg(feature = "testing")]
+            None,
+        )
+        .await
+    }
+
+    #[cfg(feature = "testing")]
+    /// Bind with optional fixture observations before publishing readiness.
+    ///
+    /// # Errors
+    /// Has the same validation and ownership guarantees as [`Self::bind`].
+    pub async fn bind_with_controller(
+        connection: &Connection,
+        host: &str,
+        port: u16,
+        public_endpoint: Option<&str>,
+        bootstrap: Arc<Bootstrap>,
+        controller: Option<crate::testing::Controller>,
+    ) -> Result<Self, ConnectionError> {
+        Self::bind_inner(
+            connection,
+            host,
+            port,
+            public_endpoint,
+            bootstrap,
+            controller,
+        )
+        .await
+    }
+
+    async fn bind_inner(
+        connection: &Connection,
+        host: &str,
+        port: u16,
+        public_endpoint: Option<&str>,
+        bootstrap: Arc<Bootstrap>,
+        #[cfg(feature = "testing")] controller: Option<crate::testing::Controller>,
+    ) -> Result<Self, ConnectionError> {
         let (host, origin) = parse_options(host, public_endpoint)?;
 
         let lease = connection.reserve_listener()?;
@@ -116,8 +160,13 @@ impl Listener {
 
         let endpoint = format!("http://{}", SocketAddr::new(local_host, address.port()));
 
-        let mut service = Service::new(lease.connection().clone(), Some(Arc::clone(&bootstrap)))
-            .map_err(open_error)?;
+        let mut service = Service::for_listener(
+            lease.connection().clone(),
+            Some(Arc::clone(&bootstrap)),
+            #[cfg(feature = "testing")]
+            controller,
+        )
+        .map_err(open_error)?;
 
         service.public_endpoint =
             Some(origin.unwrap_or(ResponseOrigin::parse(&endpoint).map_err(open_error)?));

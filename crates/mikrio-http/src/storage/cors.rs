@@ -3,7 +3,7 @@
 use mikrio_core::cors::{CorsConfiguration, CorsRule};
 use s3s::{S3Request, S3Response, S3Result, dto, s3_error};
 
-use super::{Storage, configuration::bucket, error, identity, integrity::Integrity};
+use super::{Dispatch, Storage, configuration::bucket, identity, integrity::Integrity};
 
 pub(super) async fn put(
     storage: &Storage,
@@ -29,15 +29,13 @@ pub(super) async fn put(
 
     let configuration = CorsConfiguration::new(rules).map_err(|_| s3_error!(InvalidArgument))?;
 
-    storage
-        .0
-        .put_bucket_cors_http(
+    Dispatch::new(&request.extensions)
+        .run(storage.0.put_bucket_cors_http(
             identity,
             bucket(&input.bucket, input.expected_bucket_owner)?,
             configuration,
-        )
-        .await
-        .map_err(|error| error::operation(&error))?;
+        ))
+        .await?;
 
     Ok(S3Response::new(dto::PutBucketCorsOutput::default()))
 }
@@ -48,14 +46,12 @@ pub(super) async fn get(
 ) -> S3Result<S3Response<dto::GetBucketCorsOutput>> {
     Integrity::bodyless(&request)?;
 
-    let configuration = storage
-        .0
-        .get_bucket_cors_http(
+    let configuration = Dispatch::new(&request.extensions)
+        .run(storage.0.get_bucket_cors_http(
             identity(&request)?,
             bucket(&request.input.bucket, request.input.expected_bucket_owner)?,
-        )
-        .await
-        .map_err(|error| error::operation(&error))?;
+        ))
+        .await?;
 
     let rules = configuration
         .into_rules()
@@ -81,14 +77,12 @@ pub(super) async fn delete(
 ) -> S3Result<S3Response<dto::DeleteBucketCorsOutput>> {
     Integrity::bodyless(&request)?;
 
-    storage
-        .0
-        .delete_bucket_cors_http(
+    Dispatch::new(&request.extensions)
+        .run(storage.0.delete_bucket_cors_http(
             identity(&request)?,
             bucket(&request.input.bucket, request.input.expected_bucket_owner)?,
-        )
-        .await
-        .map_err(|error| error::operation(&error))?;
+        ))
+        .await?;
 
     Ok(S3Response::new(dto::DeleteBucketCorsOutput::default()))
 }

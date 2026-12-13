@@ -32,6 +32,9 @@ The Rust crate documentation, Python
 [header](../crates/mikrio-ffi/include/mikrio.h) define the complete signatures.
 The [operation list](compatibility.md#operations) describes shared semantics.
 
+For a disposable store with a private S3 endpoint and fault rules, see
+[S3 testing](guides/testing.md).
+
 ## Opening and closing
 
 `Store.open` creates a missing or empty managed directory and reopens a valid

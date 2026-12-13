@@ -38,4 +38,6 @@ before shutting down the listener and removing the temporary store.
 Keep the endpoint, region, and both credential fields together when moving this
 setup into a fixture. The endpoint sends requests to mikrio, the region and keys
 sign them, and path-style addressing places the bucket in the URL path. See
-[S3 compatibility](../compatibility.md) for the operations you can test.
+[S3 compatibility](../compatibility.md) for the operations you can test. To
+reject the first PUT and check the next attempt,
+[test S3 retries with boto3](testing-python.md).

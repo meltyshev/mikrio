@@ -36,6 +36,11 @@ impl Upload {
         }
     }
 
+    #[cfg(feature = "testing")]
+    pub(super) async fn drain(mut self) -> io::Result<u64> {
+        tokio::io::copy(&mut self, &mut tokio::io::sink()).await
+    }
+
     pub(super) fn post(source: StreamingBlob) -> Self {
         Self {
             is_post: true,

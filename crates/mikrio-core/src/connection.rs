@@ -25,6 +25,8 @@ mod admin;
 mod bucket_configuration;
 mod buckets;
 mod deletion;
+#[cfg(feature = "testing")]
+mod fixture;
 mod lifecycle;
 mod listener;
 mod listing;
@@ -33,6 +35,8 @@ mod multipart;
 mod objects;
 mod tags;
 
+#[cfg(feature = "testing")]
+pub use fixture::FixtureDirectory;
 pub use listener::{ListenerControl, ListenerLease};
 
 const QUEUE_CAPACITY: usize = 32;
@@ -380,6 +384,8 @@ struct TestHooks {
     fail_close: std::sync::atomic::AtomicBool,
     pause_maintenance: std::sync::atomic::AtomicBool,
     before_open_reply: Mutex<Option<OpenHook>>,
+    #[cfg(feature = "testing")]
+    failed_open: Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
     after_read_selection: Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
     after_read_guard: Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
     copy_outputs: Mutex<std::collections::BTreeMap<[u8; 16], crate::BlobId>>,
@@ -446,6 +452,22 @@ impl Connection {
         region: Option<String>,
         mode: crate::OpenMode,
     ) -> Result<Self, ConnectionError> {
+        Self::open_inner(
+            directory,
+            region,
+            mode,
+            #[cfg(feature = "testing")]
+            None,
+        )
+        .await
+    }
+
+    async fn open_inner(
+        directory: PathBuf,
+        region: Option<String>,
+        mode: crate::OpenMode,
+        #[cfg(feature = "testing")] mut fixture: Option<&mut FixtureDirectory>,
+    ) -> Result<Self, ConnectionError> {
         // Capture process cwd before yielding to queue admission or native work.
         let directory = OpenedStore::absolute(&directory, region.as_deref())?;
 
@@ -473,11 +495,22 @@ impl Connection {
             .map_err(|error| OpenError::caused(OpenFailure::IoError, error))??;
 
         let (path, identity, region) = prepared;
+
+        #[cfg(feature = "testing")]
+        if let Some(directory) = &fixture {
+            directory.check_identity(identity)?;
+        }
+
         let mut shared = context(runtime.id(), identity, &path)?;
 
         loop {
             if shared.sender.is_closed() {
                 shared = context(runtime.id(), identity, &path)?;
+            }
+
+            #[cfg(feature = "testing")]
+            if let Some(directory) = &mut fixture {
+                directory.worker = Some(shared.terminal.clone());
             }
 
             let state = Arc::new(State {
@@ -905,6 +938,20 @@ fn run_worker(
 
                 let result = open_connection(&mut store, path, identity, region.as_deref(), mode);
 
+                #[cfg(all(test, feature = "testing"))]
+                let failed_open = test_hooks
+                    .failed_open
+                    .lock()
+                    .map_err(|_| shutdown("poisoned failed open hook"))?
+                    .take();
+
+                #[cfg(all(test, feature = "testing"))]
+                let result = if failed_open.is_some() && result.is_ok() {
+                    Err(OpenError::new(OpenFailure::StoreCorrupt).into())
+                } else {
+                    result
+                };
+
                 #[cfg(test)]
                 if let Ok(info) = &result {
                     let hook = test_hooks
@@ -923,6 +970,12 @@ fn run_worker(
                 }
 
                 let _delivery = reply.send(result);
+
+                #[cfg(all(test, feature = "testing"))]
+                if let Some((arrived, release)) = failed_open {
+                    let _arrived = arrived.send(());
+                    let _released = release.blocking_recv();
+                }
             }
             Command::Close(attempt) => {
                 let has_others = connections

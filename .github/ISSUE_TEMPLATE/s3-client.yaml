@@ -1,0 +1,62 @@
+name: S3 client or browser
+description: Report an SDK, AWS CLI, or browser compatibility problem
+
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use synthetic data. Omit credentials, signed requests and URLs, form
+        fields, private paths, object contents, upload IDs, and raw control
+        messages. Report vulnerabilities privately as described in the
+        [security policy](https://github.com/meltyshev/mikrio/security/policy).
+
+  - type: dropdown
+    id: client
+    attributes:
+      label: Client
+      options:
+        - Python (boto3)
+        - JavaScript or TypeScript (AWS SDK v3)
+        - Go (AWS SDK v2)
+        - Rust (aws-sdk-s3)
+        - Java (AWS SDK 2.x)
+        - .NET (AWSSDK.S3)
+        - AWS CLI v2 (s3api)
+        - AWS CLI v2 (s3 cp)
+        - Chromium (presigned PUT or GET)
+        - Chromium (attachment form POST)
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: |
+        Include the mikrio version, operating system, architecture, and
+        versions of the client, runtime, and browser you used.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: |
+        Show the smallest local example that fails. Include the operation,
+        region, addressing style, retry limit, transfer helper, and checksum
+        settings.
+    validations:
+      required: true
+
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual behavior
+      description: |
+        Include the first failing request, attempt count, HTTP status, S3
+        error code, and what you read back. For a browser request, include
+        the CORS preflight result.
+    validations:
+      required: true

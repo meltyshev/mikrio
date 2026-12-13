@@ -62,6 +62,16 @@ export default defineConfig({
           ],
         },
         {
+          label: "S3 testing",
+          items: [
+            { slug: "guides/testing", label: "Test S3 failures" },
+            { slug: "guides/testing-python", label: "Python" },
+            { slug: "guides/testing-node", label: "Node.js" },
+            { slug: "guides/testing-rust", label: "Rust" },
+            { slug: "guides/testing-cli", label: "CLI" },
+          ],
+        },
+        {
           label: "File recipes",
           items: [
             { slug: "guides/browser-upload", label: "Upload from the browser" },

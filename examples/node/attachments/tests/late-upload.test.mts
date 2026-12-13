@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -142,6 +142,7 @@ await test("admitted HTTP upload commits after real URL expiry and terminal comp
 
   const expired = await fetch(upload.url, {
     method: "PUT",
+    redirect: "error",
     headers: upload.headers,
     body: BYTES,
   });
@@ -185,7 +186,8 @@ await test("admitted HTTP upload commits after real URL expiry and terminal comp
   assert.deepEqual(await app.cleanup(), { deleted: 16, failed: 0 });
 
   writer.end(BYTES);
-  assert.equal(await settled, 200);
+  const committed = await settled;
+  assert.equal(committed, 200);
 
   const late = await store.getObject({
     bucket: attempt.bucket,
@@ -248,6 +250,16 @@ await test("admitted HTTP upload commits after real URL expiry and terminal comp
     reopened.call("attempt", { accountId: OWNER, attemptId }),
     expectAppError("notFound"),
   );
+
+  const results = process.env["MIKRIO_TEST_RESULTS"];
+
+  if (results) {
+    await writeFile(
+      join(results, "late-upload.json"),
+      JSON.stringify([expired.status, committed]),
+      { flag: "wx" },
+    );
+  }
 
   t.diagnostic(
     "Restarted cleanup removed late bytes after the real retry interval; compacted terminal history was not needed for rediscovery",

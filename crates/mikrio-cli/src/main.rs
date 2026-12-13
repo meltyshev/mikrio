@@ -12,7 +12,9 @@ mod diagnostics;
 mod failure;
 mod input;
 mod presentation;
+mod runner;
 mod shutdown;
+mod stdio;
 
 use arguments::{Arguments, Parsed};
 use configuration::Operation;
@@ -43,6 +45,8 @@ fn main() -> ExitCode {
 
             return ExitCode::from(reporter.exit());
         }
+        Ok(Parsed::Stdio) => return stdio::run(),
+        Ok(Parsed::Run(values)) => return runner::run(values),
         Ok(Parsed::Command(arguments)) => arguments,
         Err(error) => {
             let mut reporter = Reporter::new(io::stdout(), io::stderr(), error.json, error.command);

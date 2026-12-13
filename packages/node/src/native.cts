@@ -80,6 +80,20 @@ import type {
 } from "./values.cjs";
 import type { StoreInfo } from "./index.cjs";
 import type { Credentials, ListenOptions } from "./listener.cjs";
+import type { EventPage, Verification } from "./testing.cjs";
+
+export interface NativeS3Test {
+  readonly info: Credentials & {
+    fixtureId: string;
+    endpoint: string;
+    region: string;
+    pathStyle: true;
+  };
+  arm(rule: string): void;
+  events(filter: string): EventPage;
+  verify(): Verification;
+  close(): Promise<Verification>;
+}
 
 export interface NativeServer {
   readonly info: Credentials & { endpoint: string; region: string };
@@ -409,6 +423,7 @@ export interface NativeStore {
 }
 
 interface NativeAddon {
+  startS3Test(scenario: string): Promise<NativeS3Test>;
   NativeCancellation: new () => NativeCancellation;
   NativeUpload: new () => NativeUpload;
   open(
@@ -478,6 +493,8 @@ function isNativeAddon(value: unknown): value is NativeAddon {
     value !== null &&
     "open" in value &&
     typeof value.open === "function" &&
+    "startS3Test" in value &&
+    typeof value.startS3Test === "function" &&
     "NativeCancellation" in value &&
     typeof value.NativeCancellation === "function" &&
     "NativeUpload" in value &&

@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "buckets": ["photos"],
+  "rules": [
+    {
+      "id": "transient",
+      "match": {
+        "operation": "PutObject",
+        "bucket": "photos",
+        "key": "cover.jpg"
+      },
+      "action": {
+        "type": "fail",
+        "code": "SlowDown"
+      }
+    }
+  ]
+}

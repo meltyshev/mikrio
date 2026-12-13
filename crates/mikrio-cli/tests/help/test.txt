@@ -1,0 +1,11 @@
+Run a disposable S3 fixture
+
+Usage: mikrio test <COMMAND>
+
+Commands:
+  run    Run one program against a disposable S3 fixture
+  stdio  Control one disposable S3 fixture over private pipes
+  help   Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help

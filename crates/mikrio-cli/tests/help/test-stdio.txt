@@ -1,0 +1,8 @@
+Control one disposable S3 fixture over private pipes
+
+Usage: mikrio test stdio
+
+Options:
+  -h, --help  Print help
+
+Use private stdin and stdout for JSON Lines and drain stderr. The open reply contains temporary credentials. Do not log it. Supports open, arm, events, verify and close. No store directory or --json.

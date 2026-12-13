@@ -8,7 +8,7 @@ use mikrio_core::object::{
 use s3s::dto::{CopyObjectInput, CopyObjectOutput, CopyObjectResult, CopySource};
 use s3s::{S3Request, S3Response, S3Result, s3_error};
 
-use super::{Storage, error, identity, input, output, progress};
+use super::{Dispatch, Storage, error, identity, input, output, progress};
 
 pub(super) async fn copy(
     storage: &Storage,
@@ -20,11 +20,12 @@ pub(super) async fn copy(
     let progress = mikrio_core::WorkProgress::default();
     let worker_progress = progress.clone();
 
+    let dispatch = Dispatch::new(&request.extensions);
+
     let work = async move {
-        let result = connection
-            .copy_object_http_with_progress(identity, input, worker_progress)
-            .await
-            .map_err(|error| error::operation(&error))?;
+        let result = dispatch
+            .run(connection.copy_object_http_with_progress(identity, input, worker_progress))
+            .await?;
 
         let facts = output::put(&result.facts)?;
 
@@ -44,7 +45,7 @@ pub(super) async fn copy(
         })
     };
 
-    let output = match progress::admit(work, &progress).await? {
+    let output = match progress::admit(work, &progress, &request.extensions).await? {
         progress::Admitted::Complete(output) => output,
         progress::Admitted::Running(future) => CopyObjectOutput {
             future: Some(future),

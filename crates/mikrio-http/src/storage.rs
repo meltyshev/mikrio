@@ -30,6 +30,103 @@ use s3s::{S3Request, S3Response, S3Result, s3_error};
 
 pub(super) struct Storage(pub(super) Connection);
 
+// Construct the core future only after converting the entire input. Its first
+// poll is the boundary between validation and operation-specific native work.
+struct Dispatch {
+    #[cfg(feature = "testing")]
+    record: Option<crate::testing::Record>,
+}
+
+impl Dispatch {
+    fn new(extensions: &http::Extensions) -> Self {
+        #[cfg(not(feature = "testing"))]
+        let _ = extensions;
+
+        Self {
+            #[cfg(feature = "testing")]
+            record: extensions.get().cloned(),
+        }
+    }
+
+    async fn run<T>(
+        &self,
+        work: impl Future<Output = Result<T, mikrio_core::OperationError>>,
+    ) -> S3Result<T> {
+        self.project(work, error::operation).await
+    }
+
+    async fn project<T>(
+        &self,
+        work: impl Future<Output = Result<T, mikrio_core::OperationError>>,
+        project: fn(&mikrio_core::OperationError) -> s3s::S3Error,
+    ) -> S3Result<T> {
+        #[cfg(feature = "testing")]
+        self.start().await?;
+
+        self.execute(work, project).await
+    }
+
+    #[cfg(feature = "testing")]
+    async fn start(&self) -> S3Result<()> {
+        if let Some(record) = &self.record {
+            record.dispatch().await?;
+        }
+
+        Ok(())
+    }
+
+    async fn upload<T, F>(
+        &self,
+        source: s3s::dto::StreamingBlob,
+        work: impl FnOnce(body::Upload) -> F,
+    ) -> S3Result<T>
+    where
+        F: Future<Output = Result<T, mikrio_core::OperationError>>,
+    {
+        let body = body::Upload::new(source);
+
+        #[cfg(feature = "testing")]
+        if let Some(record) = &self.record
+            && let Err(error) = record.dispatch().await
+        {
+            // Polling the upload sends 100 Continue when requested. A failed
+            // drain leaves framing uncertain, so never reuse that connection.
+            if error.code() == &s3s::S3ErrorCode::ServiceUnavailable || body.drain().await.is_err()
+            {
+                record.close_connection();
+            }
+
+            return Err(error);
+        }
+
+        self.execute(work(body), error::operation).await
+    }
+
+    async fn execute<T>(
+        &self,
+        work: impl Future<Output = Result<T, mikrio_core::OperationError>>,
+        project: fn(&mikrio_core::OperationError) -> s3s::S3Error,
+    ) -> S3Result<T> {
+        let result = work.await;
+
+        #[cfg(feature = "testing")]
+        if let Some(record) = &self.record {
+            record.result(&result);
+        }
+
+        result.map_err(|error| {
+            let error = project(&error);
+
+            #[cfg(feature = "testing")]
+            if let Some(record) = &self.record {
+                record.error(&error);
+            }
+
+            error
+        })
+    }
+}
+
 fn identity<T>(request: &S3Request<T>) -> S3Result<Arc<HttpIdentity>> {
     request
         .extensions
@@ -306,15 +403,30 @@ impl s3s::S3 for Storage {
             .take()
             .ok_or_else(|| s3_error!(InvalidRequest))?;
 
-        let facts = self
-            .0
-            .put_object_http(identity, put, body::Upload::new(body), move || {
-                integrity.finish()
-            })
-            .await
-            .map_err(|error| error::operation(&error))?;
+        let dispatch = Dispatch::new(&request.extensions);
 
-        Ok(S3Response::new(output::put(&facts)?))
+        let facts = dispatch
+            .upload(body, |body| {
+                self.0
+                    .put_object_http(identity, put, body, move || integrity.finish())
+            })
+            .await?;
+
+        #[cfg(all(test, feature = "testing"))]
+        if let Some(record) = &dispatch.record {
+            record.before_put_output().await?;
+        }
+
+        let output = output::put(&facts)?;
+
+        // A late error can also carry Committed. Only the successful worker
+        // reply and conversion reach this point.
+        #[cfg(feature = "testing")]
+        if let Some(record) = &dispatch.record {
+            record.upload_succeeded();
+        }
+
+        Ok(S3Response::new(output))
     }
 
     async fn get_object(
@@ -327,11 +439,12 @@ impl s3s::S3 for Storage {
         let checksums = input::checksums(&request.headers)?;
         let read = input::read(&request)?;
 
-        let (selected, body) = self
-            .0
-            .get_object_http(identity, read)
-            .await
-            .map_err(|error| error::operation(&error))?;
+        #[cfg(feature = "testing")]
+        crate::testing::Record::part(&request.extensions, read.part_number);
+
+        let (selected, body) = Dispatch::new(&request.extensions)
+            .run(self.0.get_object_http(identity, read))
+            .await?;
 
         let part_read = selected.is_part_read();
         let metadata = output::head(selected, checksums)?;
@@ -356,11 +469,12 @@ impl s3s::S3 for Storage {
         let checksums = input::checksums(&request.headers)?;
         let read = input::read(&request)?;
 
-        let selected = self
-            .0
-            .head_object_http(identity, read)
-            .await
-            .map_err(|error| error::operation(&error))?;
+        #[cfg(feature = "testing")]
+        crate::testing::Record::part(&request.extensions, read.part_number);
+
+        let selected = Dispatch::new(&request.extensions)
+            .run(self.0.head_object_http(identity, read))
+            .await?;
 
         let part_read = selected.is_part_read();
         let mut response = S3Response::new(output::head(selected, checksums)?);
@@ -388,10 +502,9 @@ impl s3s::S3 for Storage {
         let (read, condition) = input::delete(&request)?;
 
         // s3s validates the complete empty request envelope before this dispatch.
-        self.0
-            .delete_object_http(identity, read, condition)
-            .await
-            .map_err(|error| error::operation(&error))?;
+        Dispatch::new(&request.extensions)
+            .run(self.0.delete_object_http(identity, read, condition))
+            .await?;
 
         Ok(S3Response::new(DeleteObjectOutput::default()))
     }

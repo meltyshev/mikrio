@@ -11,6 +11,9 @@
     "noEmitOnError": true,
     "rootDir": "src",
     "outDir": "dist",
+    "paths": {
+      "@mikrio/node/testing": ["../../../packages/node/dist/testing.d.mts"]
+    },
     "types": ["node"]
   },
   "include": ["src/**/*.mts"]

@@ -2,7 +2,11 @@ package main
 
 import (
 	"errors"
+	"io"
+	"net/http"
 	"testing"
+
+	smithyhttp "github.com/aws/smithy-go/transport/http"
 )
 
 func TestEndpointRejectsExternalAndAmbiguousOrigins(t *testing.T) {
@@ -11,6 +15,7 @@ func TestEndpointRejectsExternalAndAmbiguousOrigins(t *testing.T) {
 		"http://127.0.0.1", "http://127.0.0.1:0", "http://127.0.0.1:65536",
 		"http://user:secret@127.0.0.1:1234", "http://127.0.0.1:1234/bucket",
 		"http://127.0.0.1:1234?", "http://127.0.0.1:1234?signature=secret",
+		"http://127.0.0.1:01234", "http://127.0.0.1:1234#", "HTTP://127.0.0.1:1234",
 		"http://127.0.0.1:1234#fragment", "http://127.0.0.1:1234/%2f",
 	} {
 		t.Run(endpoint, func(t *testing.T) {
@@ -44,5 +49,34 @@ func TestFailureReportingRetainsCleanupWithoutLeakingForeignErrors(t *testing.T)
 
 	if actual := failureLabels(errors.New("secret foreign error")); actual != "unclassified fixture failure" {
 		t.Fatal("foreign error content was exposed")
+	}
+}
+
+func TestTransportRejectsOtherDestinationsBeforeDial(t *testing.T) {
+	transport := transport{origins: [2]string{"http://127.0.0.1:1234", "http://127.0.0.1:1234"}}
+
+	for _, target := range []string{"http://127.0.0.1:1235", "https://127.0.0.1:1234", "http://example.invalid:1234"} {
+		request, err := http.NewRequest("GET", target, nil)
+
+		if err != nil {
+			t.Fatal("invalid test request")
+		}
+
+		if _, err := transport.RoundTrip(request); err == nil || transport.attempts.Load() != 0 {
+			t.Fatal("attempt escaped the fixture origin")
+		}
+	}
+}
+
+func TestLostResponseRequiresTransportEOFWithoutAStatus(t *testing.T) {
+	send := &smithyhttp.RequestSendError{Err: io.ErrUnexpectedEOF}
+
+	final := &smithyhttp.ResponseError{
+		Response: &smithyhttp.Response{Response: &http.Response{StatusCode: 200}},
+		Err:      send,
+	}
+
+	if !lostResponse(send) || lostResponse(io.EOF) || lostResponse(final) {
+		t.Fatal("incorrect loss classification")
 	}
 }

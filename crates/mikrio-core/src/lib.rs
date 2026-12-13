@@ -49,6 +49,8 @@ mod runtime_probe;
 #[cfg(test)]
 mod protocol_fault;
 
+#[cfg(feature = "testing")]
+pub use connection::FixtureDirectory;
 pub use connection::{
     CommitSection, Connection, ConnectionError, ConnectionInfo, ListenerControl, ListenerLease,
     Operation, WorkProgress,

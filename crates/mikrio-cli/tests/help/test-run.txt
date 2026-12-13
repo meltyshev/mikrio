@@ -1,0 +1,15 @@
+Run one program against a disposable S3 fixture
+
+Usage: mikrio test run [--bucket NAME ... | --scenario FILE] -- PROGRAM [ARG ...]
+
+Arguments:
+  <PROGRAM>...  Program and literal arguments after --
+
+Options:
+      --bucket <NAME>    Create an initial bucket (repeatable)
+      --scenario <FILE>  Read a complete JSON scenario (maximum 256 KiB)
+  -h, --help             Print help
+
+One invocation shares one fixture, initially empty without setup flags. Configure your client explicitly from MIKRIO_S3_ENDPOINT, MIKRIO_S3_REGION, MIKRIO_S3_ACCESS_KEY_ID, MIKRIO_S3_SECRET_ACCESS_KEY and MIKRIO_S3_PATH_STYLE=true. The child inherits standard streams. Its environment clears AWS_* and sets AWS_EC2_METADATA_DISABLED=true. This cannot prevent shared configuration reads or other network calls. Keep credentials private. No controller or --json.
+
+A failing child keeps its exit status (128 plus signal on Unix, native status on Windows). Otherwise fixture failures exit 1. Invalid input exits 2.

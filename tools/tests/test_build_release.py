@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import io
 import os
+import subprocess
 import tempfile
 import unittest
 import zipfile
@@ -15,6 +17,61 @@ from tools.artifacts import digest
 
 
 class ReleaseBuildTests(unittest.TestCase):
+    def test_installed_fixtures_require_clean_exit_and_confirmed_removal(self) -> None:
+        replies = (
+            b'{"schemaVersion":1,"id":1,"result":{"endpoint":"http://127.0.0.1:1234"}}\n'
+            b'{"schemaVersion":1,"id":2,"result":{"rules":[]}}\n'
+            b'{"schemaVersion":1,"id":3,"result":{"closed":true,"rules":[]}}\n'
+        )
+
+        for failure in ("pipe", "reply", "origin", "id", "child", "cleanup", None):
+            with (
+                self.subTest(failure=failure),
+                tempfile.TemporaryDirectory() as temporary,
+                patch("tools.build_release.subprocess.Popen") as start,
+                patch("tools.build_release.subprocess.run") as run,
+            ):
+                directory = Path(temporary)
+                executable = directory / "installed" / "mikrio"
+                pipe = start.return_value
+                pipe.returncode = 1 if failure == "pipe" else 0
+                pipe.stdin = io.BytesIO()
+
+                output = replies
+
+                if failure == "reply":
+                    output = b"credential-sentinel"
+                elif failure == "origin":
+                    output = replies.replace(b":1234", b":1234@outside.invalid")
+                elif failure == "id":
+                    output = replies.replace(b'"id":1', b'"id":true')
+
+                pipe.stdout = io.BytesIO(output)
+
+                run.return_value = subprocess.CompletedProcess(
+                    [], 7 if failure == "child" else 0, b"", b""
+                )
+
+                if failure == "cleanup":
+                    pipe.__exit__.side_effect = lambda *_, root=directory: (
+                        root / "fixtures" / "leftover"
+                    ).touch()
+
+                if failure is not None:
+                    with self.assertRaisesRegex(ValueError, "installed") as caught:
+                        build_release.test_fixtures(executable, directory)
+
+                    self.assertNotIn("sentinel", str(caught.exception))
+                    continue
+
+                build_release.test_fixtures(executable, directory)
+
+                for call, mode in [(start.call_args, "stdio"), (run.call_args, "run")]:
+                    self.assertEqual(call.args[0][:3], [str(executable), "test", mode])
+                    self.assertEqual(call.kwargs["cwd"], directory)
+                    self.assertNotIn("PYTHONPATH", call.kwargs["env"])
+                    self.assertNotIn("LD_LIBRARY_PATH", call.kwargs["env"])
+
     def test_optional_consumers_receive_matching_archives_and_selected_tools(
         self,
     ) -> None:

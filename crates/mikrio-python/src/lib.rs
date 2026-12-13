@@ -26,6 +26,7 @@ mod multipart;
 mod object_attributes;
 mod object_tagging;
 mod outputs;
+mod testing;
 mod upload;
 mod values;
 
@@ -2709,6 +2710,7 @@ fn native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     object_attributes::register(module)?;
     object_tagging::register(module)?;
     listener::register(module)?;
+    testing::register(module)?;
     module.add_class::<body::ObjectBody>()?;
     module.add("StorageError", module.py().get_type::<StorageError>())?;
 

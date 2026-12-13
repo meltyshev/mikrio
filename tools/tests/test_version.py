@@ -106,6 +106,32 @@ source = { registry = "https://pypi.org/simple" }
             if path.is_file()
         }
 
+    def test_external_sdk_consumer_follows_only_the_local_fixture_version(self) -> None:
+        project = self.root / "tests/sdk/rust"
+        project.mkdir(parents=True)
+        manifest = project / "Cargo.toml"
+        lock = project / "Cargo.lock"
+
+        manifest.write_text(
+            '[workspace]\n[dependencies]\nmikrio = { version = "=0.1.0", path = "../../../crates/mikrio" }\n'
+        )
+
+        lock.write_text(
+            'version = 4\n[[package]]\nname = "mikrio"\nversion = "0.1.0"\n'
+            '[[package]]\nname = "aws-sdk-s3"\nversion = "1.164.0"\nsource = "registry+example"\n'
+        )
+
+        version.set_version("0.2.0", self.root)
+        self.assertIn('version = "=0.2.0"', manifest.read_text())
+
+        self.assertEqual(
+            [
+                package["version"]
+                for package in tomllib.loads(lock.read_text())["package"]
+            ],
+            ["0.2.0", "1.164.0"],
+        )
+
     def test_patch_and_minor_updates_preserve_independent_versions(self) -> None:
         original = self.snapshot()
 

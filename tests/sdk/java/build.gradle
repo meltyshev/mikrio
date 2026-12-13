@@ -1,0 +1,35 @@
+plugins {
+  id 'java'
+}
+
+repositories {
+  mavenCentral()
+}
+
+dependencyLocking {
+  lockAllConfigurations()
+  lockMode = LockMode.STRICT
+}
+
+dependencies {
+  testImplementation 'com.google.code.gson:gson:2.15.0'
+  testImplementation 'org.junit.jupiter:junit-jupiter:5.14.5'
+  testImplementation 'software.amazon.awssdk:apache5-client:2.60.0'
+  testImplementation 'software.amazon.awssdk:netty-nio-client:2.60.0'
+  testImplementation 'software.amazon.awssdk:s3:2.60.0'
+  testImplementation 'software.amazon.awssdk:s3-transfer-manager:2.60.0'
+  testRuntimeOnly 'org.junit.platform:junit-platform-console:1.14.5'
+}
+
+compileTestJava {
+  options.compilerArgs.addAll(['-Xlint:all', '-Werror', '-proc:none'])
+}
+
+test {
+  useJUnitPlatform()
+}
+
+tasks.register('consumer', Sync) {
+  from sourceSets.test.runtimeClasspath
+  into layout.buildDirectory.dir('consumer')
+}

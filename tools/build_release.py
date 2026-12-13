@@ -10,15 +10,17 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import zipfile
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from tools.artifacts import ROOT, digest
 from tools.build import run
 from tools.native_runtime import TARGETS
 from tools.node_packages import PUBLIC_PACKAGE_NAME, archive_name, target_metadata
 from tools.package_cli import binary_names, unpack
-from tools.release import read_tar_members
+from tools.release import inspect_sdist, read_tar_members
 from tools.test_bindings import environment
 from tools.version import check
 
@@ -211,8 +213,152 @@ def test_cli(archive: Path, target: str, version: str) -> None:
             ],
             cwd=temporary,
             env=environment(),
+            stdout=subprocess.DEVNULL,
             check=True,
         )
+
+        test_fixtures(executable, Path(temporary))
+
+        damaged = Path(temporary) / "missing-companion"
+        damaged.mkdir()
+        probe = Path(shutil.copy2(executable, damaged))
+        companion = binary_names(target)[1]
+
+        for missing in (True, False):
+            if not missing:
+                # A native executable for this target has the wrong library ABI.
+                shutil.copyfile(executable, damaged / companion)
+
+            result = subprocess.run(
+                [str(probe), "--version"],
+                env=environment(),
+                cwd=damaged,
+                capture_output=True,
+                timeout=30,
+            )
+
+            if result.returncode == 0 or result.stdout:
+                raise ValueError("damaged CLI installation reached normal startup")
+
+            if target == "windows-x86_64":
+                # DLL load failures can precede main and have no diagnostics.
+                if (result.returncode & 0xFFFFFFFF) not in {
+                    0xC0000135,
+                    0xC000007B,
+                    0xC0000139,
+                    0xC000012F,
+                }:
+                    raise ValueError("unexpected Windows loader status")
+            elif companion.encode() not in result.stderr:
+                raise ValueError("loader failure did not identify the SQLite companion")
+
+
+def test_fixtures(executable: Path, directory: Path) -> None:
+    """Check both process clients with only staged inputs and the installed pair."""
+    fixtures = directory / "fixtures"
+    fixtures.mkdir(mode=0o700)
+
+    env = dict(
+        environment(), TMPDIR=str(fixtures), TEMP=str(fixtures), TMP=str(fixtures)
+    )
+
+    with tempfile.TemporaryFile() as diagnostics:
+        pipe = subprocess.Popen(
+            [str(executable), "test", "stdio"],
+            cwd=directory,
+            env=env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=diagnostics,
+        )
+
+        watchdog = threading.Timer(60, pipe.kill)
+        watchdog.start()
+
+        try:
+            with pipe:
+                check_controller(pipe)
+        finally:
+            watchdog.cancel()
+            watchdog.join()
+
+        if pipe.returncode or diagnostics.tell() or any(fixtures.iterdir()):
+            raise ValueError("installed controller failed to exit cleanly")
+
+    for name in ("cli_fixture.py", "http_sigv4.py"):
+        shutil.copyfile(ROOT / "tests/contract" / name, directory / name)
+
+    shutil.copyfile(ROOT / "examples/scenarios/retry.json", directory / "retry.json")
+
+    child = subprocess.run(
+        [
+            str(executable),
+            "test",
+            "run",
+            "--scenario",
+            "retry.json",
+            "--",
+            sys.executable,
+            "-E",
+            "-s",
+            "-B",
+            "cli_fixture.py",
+        ],
+        cwd=directory,
+        env=env,
+        capture_output=True,
+        timeout=60,
+    )
+
+    if child.returncode or child.stdout or child.stderr or any(fixtures.iterdir()):
+        raise ValueError("installed scenario failed to exit cleanly")
+
+
+def check_controller(pipe: subprocess.Popen[bytes]) -> None:
+    """Keep the handshake private and send only one command at a time."""
+    assert pipe.stdin is not None and pipe.stdout is not None
+    scenario = {"schemaVersion": 1, "buckets": ["photos"]}
+
+    for index, op in enumerate(("open", "verify", "close"), 1):
+        command: dict[str, object] = {"schemaVersion": 1, "id": index, "op": op}
+
+        if op == "open":
+            command["args"] = {"scenario": scenario}
+
+        pipe.stdin.write(json.dumps(command).encode() + b"\n")
+        pipe.stdin.flush()
+        line = pipe.stdout.readline(512 * 1024)
+
+        try:
+            reply = json.loads(line)
+
+            if (
+                not line.endswith(b"\n")
+                or type(reply["schemaVersion"]) is not int
+                or reply["schemaVersion"] != 1
+                or type(reply["id"]) is not int
+                or reply["id"] != index
+                or "error" in reply
+            ):
+                raise ValueError
+
+            result = reply["result"]
+
+            if op == "open":
+                endpoint = result["endpoint"]
+                port = urlsplit(endpoint).port
+
+                if not port or endpoint != f"http://127.0.0.1:{port}":
+                    raise ValueError
+            elif result["rules"] != [] or (
+                op == "close" and result["closed"] is not True
+            ):
+                raise ValueError
+        except (AttributeError, KeyError, TypeError, ValueError):
+            raise ValueError("invalid installed controller reply") from None
+
+    if pipe.stdout.read(1):
+        raise ValueError("unexpected installed controller output")
 
 
 def build_sources(destination: Path) -> None:
@@ -224,7 +370,7 @@ def build_sources(destination: Path) -> None:
 
     invoke("tools.build", "sdist", "--output", str(destination))
     sdist = destination / f"mikrio-{check()}.tar.gz"
-    read_tar_members(sdist)
+    inspect_sdist(read_tar_members(sdist), check())
 
     with tempfile.TemporaryDirectory(prefix="mikrio-sdist-test-") as temporary:
         directory = Path(temporary)

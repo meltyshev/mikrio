@@ -138,6 +138,19 @@ impl Store {
     /// Rejects invalid options, an occupied port/slot, unavailable runtime
     /// drivers and shutdown that wins startup. Direct access survives failure.
     pub async fn listen(&self, options: ListenOptions) -> Result<Server, StorageError> {
+        self.start_listener(
+            options,
+            #[cfg(feature = "testing")]
+            None,
+        )
+        .await
+    }
+
+    pub(crate) async fn start_listener(
+        &self,
+        options: ListenOptions,
+        #[cfg(feature = "testing")] controller: Option<mikrio_http::testing::Controller>,
+    ) -> Result<Server, StorageError> {
         let bootstrap = match options.credentials {
             Some(credentials) => {
                 Bootstrap::new(credentials.access_key_id, credentials.secret_access_key)
@@ -156,12 +169,20 @@ impl Store {
             secret_access_key: bootstrap.secret().clone(),
         };
 
-        let listener = mikrio_http::Listener::bind(
+        #[cfg(feature = "testing")]
+        let bind = mikrio_http::Listener::bind_with_controller;
+
+        #[cfg(not(feature = "testing"))]
+        let bind = mikrio_http::Listener::bind;
+
+        let listener = bind(
             &self.connection,
             &options.host,
             options.port,
             options.public_endpoint.as_deref(),
             Arc::new(bootstrap),
+            #[cfg(feature = "testing")]
+            controller,
         )
         .await
         .map_err(StorageError::from_core)?;

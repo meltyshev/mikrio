@@ -1,4 +1,4 @@
-//! Cancel only this command's owned synchronous policy reader on Ctrl+C.
+//! Cancel only this command's owned synchronous I/O worker on Ctrl+C.
 
 use std::fs::File;
 use std::io::{self, Read};
@@ -44,9 +44,9 @@ fn read_bounded(mut reader: impl Read, cancellation: &AtomicBool) -> Result<Vec<
     Ok(bytes)
 }
 
-pub(super) async fn settle<T>(
+pub(crate) async fn settle<T>(
     mut receiver: oneshot::Receiver<T>,
-    reader: &JoinHandle<()>,
+    worker: &JoinHandle<()>,
     cancellation: &AtomicBool,
 ) -> Result<T, oneshot::error::RecvError> {
     loop {
@@ -54,7 +54,7 @@ pub(super) async fn settle<T>(
             result = &mut receiver => return result,
             () = tokio::time::sleep(Duration::from_millis(100)) => {
                 if cancellation.load(Ordering::Acquire) {
-                    cancel(reader);
+                    cancel(worker);
                 }
             }
         }
@@ -63,13 +63,13 @@ pub(super) async fn settle<T>(
 
 #[allow(
     unsafe_code,
-    reason = "Windows synchronous input has no safe cancellation API"
+    reason = "Windows synchronous I/O has no safe cancellation API"
 )]
-fn cancel(reader: &JoinHandle<()>) {
+fn cancel(worker: &JoinHandle<()>) {
     // SAFETY: JoinHandle owns this live kernel thread handle throughout the
-    // call. The thread only reads policy input. Cancellation requests completion;
+    // call. The worker owns its buffers. Cancellation requests completion;
     // it does not terminate the thread or release its buffers. The caller joins
-    // the reader before returning. Repetition covers the check-to-read race;
+    // the worker before returning. Repetition covers the check-to-read race;
     // ERROR_NOT_FOUND means no synchronous request currently needs cancellation.
-    let _ = unsafe { windows_sys::Win32::System::IO::CancelSynchronousIo(reader.as_raw_handle()) };
+    let _ = unsafe { windows_sys::Win32::System::IO::CancelSynchronousIo(worker.as_raw_handle()) };
 }

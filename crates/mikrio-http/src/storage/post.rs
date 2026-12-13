@@ -8,7 +8,7 @@ use mikrio_core::object::{
 use s3s::xml::Deserialize;
 use s3s::{S3Request, S3Response, S3Result, dto, s3_error};
 
-use super::{Storage, body, error, identity, tagging};
+use super::{Dispatch, Storage, body, error, identity, tagging};
 
 pub(super) async fn post(
     storage: &Storage,
@@ -112,13 +112,15 @@ pub(super) async fn post(
         .ok_or_else(|| s3_error!(MalformedPOSTRequest))?;
 
     // The codec withholds EOF until the ignored tail and transport terminate.
-    let facts = storage
-        .0
-        .put_object_http(identity, put, body::Upload::post(body), || {
-            Ok(ExpectedDigests::default())
-        })
-        .await
-        .map_err(|error| error::operation(&error))?;
+    let facts = Dispatch::new(&request.extensions)
+        .run(
+            storage
+                .0
+                .put_object_http(identity, put, body::Upload::post(body), || {
+                    Ok(ExpectedDigests::default())
+                }),
+        )
+        .await?;
 
     let mut response = S3Response::new(dto::PostObjectOutput {
         e_tag: Some(facts.etag().parse().map_err(|_| s3_error!(InternalError))?),

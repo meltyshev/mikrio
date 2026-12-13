@@ -9,6 +9,8 @@ pub(crate) struct Shutdown {
     requested: bool,
     cancellation: Arc<AtomicBool>,
     #[cfg(unix)]
+    signal: rustix::process::Signal,
+    #[cfg(unix)]
     interrupt: tokio::signal::unix::Signal,
     #[cfg(unix)]
     terminate: tokio::signal::unix::Signal,
@@ -22,12 +24,19 @@ impl Shutdown {
             requested: false,
             cancellation: Arc::default(),
             #[cfg(unix)]
+            signal: rustix::process::Signal::TERM,
+            #[cfg(unix)]
             interrupt: tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?,
             #[cfg(unix)]
             terminate: tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?,
             #[cfg(windows)]
             interrupt: tokio::signal::windows::ctrl_c()?,
         })
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn signal(&self) -> rustix::process::Signal {
+        self.signal
     }
 
     pub(crate) fn cancellation(&self) -> Arc<AtomicBool> {
@@ -41,13 +50,17 @@ impl Shutdown {
 
         #[cfg(unix)]
         tokio::select! {
-            _ = self.interrupt.recv() => {}
+            _ = self.interrupt.recv() => self.signal = rustix::process::Signal::INT,
             _ = self.terminate.recv() => {}
         }
 
         #[cfg(windows)]
         self.interrupt.recv().await;
 
+        self.request();
+    }
+
+    pub(crate) fn request(&mut self) {
         self.requested = true;
         self.cancellation.store(true, Ordering::Release);
     }

@@ -5,7 +5,7 @@ use mikrio_core::object::{
 };
 use s3s::{S3Request, S3Response, S3Result, dto, s3_error};
 
-use super::{Storage, error, identity, integrity::Integrity};
+use super::{Dispatch, Storage, identity, integrity::Integrity};
 
 fn request<T>(
     request: &S3Request<T>,
@@ -58,11 +58,13 @@ pub(super) async fn put(
 
     let tags = configuration(&input.tagging)?;
 
-    storage
-        .0
-        .replace_object_tags_http(identity(&request)?, target, tags)
-        .await
-        .map_err(|error| error::operation(&error))?;
+    Dispatch::new(&request.extensions)
+        .run(
+            storage
+                .0
+                .replace_object_tags_http(identity(&request)?, target, tags),
+        )
+        .await?;
 
     Ok(S3Response::new(dto::PutObjectTaggingOutput::default()))
 }
@@ -81,11 +83,9 @@ pub(super) async fn get(
         input.version_id.as_deref(),
     )?;
 
-    let tags = storage
-        .0
-        .get_object_tags_http(identity(&request)?, target)
-        .await
-        .map_err(|error| error::operation(&error))?;
+    let tags = Dispatch::new(&request.extensions)
+        .run(storage.0.get_object_tags_http(identity(&request)?, target))
+        .await?;
 
     Ok(S3Response::new(dto::GetObjectTaggingOutput {
         tag_set: tags
@@ -114,11 +114,13 @@ pub(super) async fn delete(
         input.version_id.as_deref(),
     )?;
 
-    storage
-        .0
-        .delete_object_tags_http(identity(&request)?, target)
-        .await
-        .map_err(|error| error::operation(&error))?;
+    Dispatch::new(&request.extensions)
+        .run(
+            storage
+                .0
+                .delete_object_tags_http(identity(&request)?, target),
+        )
+        .await?;
 
     Ok(S3Response::new(dto::DeleteObjectTaggingOutput::default()))
 }

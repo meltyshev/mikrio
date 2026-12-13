@@ -397,13 +397,14 @@ import threading
 from pathlib import Path
 
 from mikrio import StorageError, Store
+from mikrio.testing import S3TestError, s3_test
 
 guards = runpy.run_path(sys.argv[2])
 lock = guards["lock"]
 unlock = guards["unlock"]
 root = Path(sys.argv[1])
 
-with Store.open(directory=root / "live") as live:
+with Store.open(directory=root / "live") as live, s3_test() as fixture:
     with Store.open(directory=root / "blocked") as blocked:
         identity = blocked.info.store_id
 
@@ -432,6 +433,16 @@ with Store.open(directory=root / "live") as live:
             start.wait(5)
             first = completed.get(timeout=2)
             assert isinstance(first, StorageError) and first.code == "StoreBusy", first
+
+            for buckets, code in ((["BAD"], "InvalidScenario"), ([], "OpenFailed")):
+                try:
+                    s3_test(buckets=buckets)
+                except S3TestError as error:
+                    assert error.code == code and error.closed
+                else:
+                    raise AssertionError("unexpected fixture acquisition")
+
+            assert fixture.close().closed
             live.close()
         finally:
             unlock(guard)
@@ -493,7 +504,9 @@ import os
 import sys
 
 from mikrio import Store
+from mikrio.testing import s3_test
 
+fixture = s3_test()
 store = Store.open(directory=sys.argv[1])
 identity = store.info.store_id
 child = os.fork()
@@ -501,6 +514,10 @@ child = os.fork()
 if child == 0:
     try:
         for use in (
+            lambda: fixture.connection,
+            fixture.verify,
+            fixture.close,
+            s3_test,
             lambda: store.info,
             store.close,
             lambda: Store.open(directory=sys.argv[1]),
@@ -512,7 +529,7 @@ if child == 0:
             else:
                 os._exit(2)
 
-        del use, store
+        del use, store, fixture
         gc.collect()
     except BaseException:
         os._exit(3)
@@ -524,6 +541,7 @@ try:
     assert os.waitstatus_to_exitcode(status) == 0
     assert store.info.store_id == identity
 finally:
+    fixture.close()
     store.close()
 
 with Store.open(directory=sys.argv[1]) as reopened:

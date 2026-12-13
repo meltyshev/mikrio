@@ -1,36 +1,53 @@
-"""Run the Python and JavaScript SDK suites against an owned local fixture."""
+"""Run SDK interoperability checks against owned local fixtures."""
 
 from __future__ import annotations
 
 import argparse
+import contextlib
+import importlib.metadata
 import json
 import os
+import platform
 import queue
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
+import tomllib
 from pathlib import Path
 
+from tests.sdk.observations import observe
 from tools.artifacts import ROOT
 from tools.build import run
 from tools.native_runtime import runtime_from_build, stage_runtime
-from tools.test_bindings import environment
+from tools.qualification import (
+    check_diagnostics,
+    count_attempts,
+    required_cases,
+    run_sdk_tests,
+    sdk_results,
+    validate,
+)
+from tools.test_bindings import isolated_environment
 
 
-def build_fixture(listener: bool, offline: bool, release: bool) -> tuple[Path, Path]:
-    command = [
-        "cargo",
-        "test",
-        "-p",
-        "mikrio" if listener else "mikrio-http",
-        "--no-run",
-        "--locked",
-        "--message-format=json-render-diagnostics",
-    ]
+def build_fixture(mode: str, offline: bool, release: bool) -> tuple[Path, Path]:
+    if mode == "stdio":
+        command = ["cargo", "build", "-p", "mikrio-cli", "--bin", "mikrio"]
+    else:
+        package = "mikrio" if mode in {"listener", "testing"} else "mikrio-http"
+        command = ["cargo", "test", "-p", package, "--no-run"]
 
-    command += ["--test", "listener_sdk"] if listener else ["--lib"]
+        if mode == "testing":
+            command += ["--features", "testing", "--test", "testing"]
+        elif mode == "listener":
+            command += ["--test", "listener_sdk"]
+        else:
+            command.append("--lib")
+
+    command += ["--locked", "--message-format=json-render-diagnostics"]
 
     if offline:
         command.append("--offline")
@@ -53,14 +70,424 @@ def build_fixture(listener: bool, offline: bool, release: bool) -> tuple[Path, P
     return candidates[0], runtime
 
 
+def python_suite(env: dict[str, str], *cases: str, timeout: int) -> None:
+    run_sdk_tests(
+        [sys.executable, "-m", "unittest", "-v", *cases],
+        ROOT / "tests/sdk",
+        env,
+        "unittest",
+        timeout=timeout,
+    )
+
+
+def node_suite(node: str, env: dict[str, str], suite: str, *, timeout: int) -> None:
+    run_sdk_tests(
+        [
+            node,
+            "--test",
+            "--test-concurrency=1",
+            "--test-reporter=tap",
+            f"dist/http-{suite}.test.mjs",
+        ],
+        ROOT / "tests/sdk/node",
+        env,
+        "node",
+        timeout=timeout,
+    )
+
+
+def test_stdio(binary: Path, runtime: Path) -> None:
+    with tempfile.TemporaryDirectory(prefix="mikrio-stdio-") as temporary:
+        directory = Path(temporary).resolve()
+        stage_runtime(runtime, directory)
+        executable = shutil.copy2(binary, directory / binary.name)
+        env = isolated_environment(directory)
+        env["MIKRIO_CLI_TEST_BINARY"] = str(executable)
+
+        python_suite(env, "test_http_stdio", "test_http_controls", timeout=300)
+
+
+def test_preview(
+    binary: Path, runtime: Path, node: str, go: str, offline: bool
+) -> None:
+    with tempfile.TemporaryDirectory(prefix="mikrio-preview-") as temporary:
+        directory = Path(temporary).resolve()
+        stage_runtime(runtime, directory)
+        cli = shutil.copy2(binary, directory / binary.name)
+        env = isolated_environment(directory)
+        manifest = ROOT / "tests/sdk/rust/Cargo.toml"
+
+        command = [
+            "cargo",
+            "build",
+            "--locked",
+            "--manifest-path",
+            str(manifest),
+            "--message-format=json-render-diagnostics",
+        ]
+
+        if offline:
+            command.append("--offline")
+
+        records = [
+            json.loads(line)
+            for line in run(command).splitlines()
+            if line.startswith("{")
+        ]
+
+        (consumer,) = [
+            Path(row["executable"]) for row in records if row.get("executable")
+        ]
+
+        rust = directory / "rust"
+        stage_runtime(runtime_from_build(records), rust)
+        shutil.copy2(consumer, rust / consumer.name)
+        go_binary = directory / ("sdk-go.exe" if os.name == "nt" else "sdk-go")
+
+        run(
+            [go, "build", "-mod=readonly", "-o", str(go_binary), "."],
+            cwd=ROOT / "tests/sdk/go",
+        )
+
+        results = Path(
+            os.environ.get("MIKRIO_PREVIEW_RESULTS", directory / "results")
+        ).resolve()
+
+        results.mkdir(exist_ok=True)
+
+        node_sdk = json.loads(
+            (
+                ROOT / "tests/sdk/node/node_modules/@aws-sdk/client-s3/package.json"
+            ).read_bytes()
+        )
+
+        rust_lock = tomllib.loads(manifest.with_name("Cargo.lock").read_text())
+
+        rust_sdk = next(
+            package["version"]
+            for package in rust_lock["package"]
+            if package["name"] == "aws-sdk-s3"
+        )
+
+        go_sdk = (
+            run(
+                [
+                    go,
+                    "list",
+                    "-mod=readonly",
+                    "-m",
+                    "-f",
+                    "{{.Version}}",
+                    "github.com/aws/aws-sdk-go-v2/service/s3",
+                ],
+                cwd=ROOT / "tests/sdk/go",
+            )
+            .strip()
+            .removeprefix("v")
+        )
+
+        versions = {
+            "python": [importlib.metadata.version("boto3"), platform.python_version()],
+            "node": [
+                node_sdk["version"],
+                run([node, "--version"]).strip().removeprefix("v"),
+            ],
+            "go": [go_sdk, run([go, "env", "GOVERSION"]).strip().removeprefix("go")],
+            "rust": [rust_sdk, run(["rustc", "--version"]).split()[1]],
+        }
+
+        env.update(
+            MIKRIO_CLI_TEST_BINARY=str(cli),
+            MIKRIO_PREVIEW_RESULTS=str(results),
+            PREVIEW_VERSIONS=json.dumps(versions),
+            PREVIEW_NODE=node,
+            PREVIEW_NODE_SCRIPT=str(ROOT / "tests/sdk/node/dist/pipe.mjs"),
+            PREVIEW_GO=str(go_binary),
+            PREVIEW_RUST=str(rust / consumer.name),
+        )
+
+        poison = directory / "invalid-config"
+        poison.write_text("[invalid-profile", encoding="ascii")
+
+        env.update(
+            AWS_PROFILE="missing-profile",
+            AWS_CONFIG_FILE=str(poison),
+            AWS_SHARED_CREDENTIALS_FILE=str(poison),
+            AWS_EC2_METADATA_DISABLED="false",
+            AWS_EC2_METADATA_SERVICE_ENDPOINT="http://127.0.0.1:1",
+            AWS_ENDPOINT_URL="http://127.0.0.1:1",
+            AWS_ACCESS_KEY_ID="access-sentinel",
+            AWS_SECRET_ACCESS_KEY="secret-sentinel",
+            HTTP_PROXY="http://127.0.0.1:1",
+            HTTPS_PROXY="http://127.0.0.1:1",
+            NO_PROXY="",
+        )
+
+        python_suite(env, "test_preview.PreviewTests", timeout=1200)
+
+        cancellation = subprocess.run(
+            [env["PREVIEW_RUST"], "embedded", "cancel"],
+            input=b'{"schemaVersion":1,"buckets":["photos"]}',
+            cwd=directory,
+            env=env,
+            capture_output=True,
+            check=True,
+            timeout=30,
+        )
+
+        check_diagnostics(cancellation.stdout + cancellation.stderr)
+
+        if json.loads(cancellation.stdout) != {}:
+            raise ValueError("unexpected Rust cancellation result")
+
+        if env.get("MIKRIO_PREVIEW_LONG") == "1":
+
+            def cleanup() -> int:
+                completed = subprocess.run(
+                    [
+                        go,
+                        "test",
+                        "-json",
+                        "-mod=readonly",
+                        "-tags=preview",
+                        "-parallel=16",
+                        "-count=1",
+                        "-run",
+                        "^Test(PrivateFixtures|CleanupAfterFailure)$",
+                        ".",
+                    ],
+                    cwd=ROOT / "tests/sdk/go",
+                    env=env,
+                    capture_output=True,
+                    timeout=300,
+                    check=True,
+                )
+
+                check_diagnostics(completed.stdout + completed.stderr)
+                return verify_go_fixtures(completed.stdout)
+
+            sdk, runtime_version = versions["go"]
+            observe("go", "pipe", "cleanup", sdk, runtime_version, cleanup, env=env)
+
+        required = {
+            identity
+            for identity in required_cases(env.get("MIKRIO_PREVIEW_LONG") == "1")
+            if identity[:2] not in {("python", "embedded"), ("node", "embedded")}
+        }
+
+        validate(sdk_results(results, required), required)
+
+
+def verify_go_fixtures(output: bytes) -> int:
+    expected = [
+        "TestCleanupAfterFailure",
+        "TestPrivateFixtures",
+        *(f"TestPrivateFixtures/fixture-{i:02}" for i in range(16)),
+    ]
+
+    passed = []
+    observed = []
+
+    for line in output.splitlines():
+        event = json.loads(line)
+
+        if event["Action"] in {"skip", "fail"}:
+            raise ValueError("parallel Go fixture skipped or failed")
+
+        if event.get("Test") and event["Action"] == "pass":
+            passed.append(event["Test"])
+
+        if event["Action"] == "output":
+            match = re.search(r"observed (\d+) requests$", event["Output"].rstrip())
+
+            if match:
+                observed.append((event["Test"], int(match[1])))
+
+    if sorted(passed) != expected or sorted(observed) != [
+        (name, 3) for name in expected[2:]
+    ]:
+        raise ValueError("missing or duplicate parallel Go fixture results")
+
+    return sum(count for _, count in observed)
+
+
+def verify_invocations(name: str, output: bytes, directory: Path) -> int:
+    check_diagnostics(output)
+
+    if name == "java":
+        summaries = re.findall(rb"\[\s*(\d+) tests (\w+)\s*\]", output)
+
+        if summaries != [
+            (b"4", b"found"),
+            (b"0", b"skipped"),
+            (b"4", b"started"),
+            (b"0", b"aborted"),
+            (b"4", b"successful"),
+            (b"0", b"failed"),
+        ]:
+            raise ValueError("incomplete JUnit checks")
+
+        names = ["sync-1", "sync-2", "first", "second"]
+        return count_attempts(directory, names, 2)
+
+    summary = (
+        rb"Total:\s*(\d+),\s*Errors:\s*(\d+),\s*Failed:\s*(\d+),"
+        rb"\s*Skipped:\s*(\d+),\s*Not Run:\s*(\d+)"
+    )
+
+    if re.findall(summary, output) != [(b"1", b"0", b"0", b"0", b"0")]:
+        raise ValueError("incomplete xUnit checks")
+
+    return count_attempts(directory, ["transfer"], 1)
+
+
+def test_client(name: str, cli: Path) -> None:
+    with tempfile.TemporaryDirectory(prefix="mikrio-client-") as work:
+        directory = Path(work).resolve()
+        env = isolated_environment(directory)
+        env["MIKRIO_CLI_TEST_BINARY"] = str(cli.resolve(strict=True))
+        env["MIKRIO_TEST_RESULTS"] = str(directory)
+        env["MIKRIO_SDK_CLIENT"] = name
+        env.setdefault("MIKRIO_PREVIEW_RESULTS", str(directory))
+
+        env.update(
+            HOME=str(directory),
+            DOTNET_CLI_TELEMETRY_OPTOUT="1",
+            TESTINGPLATFORM_TELEMETRY_OPTOUT="1",
+        )
+
+        project = ROOT / "tests/sdk" / name
+        framework = None
+        command: list[str]
+        tests: list[str]
+
+        if name == "java":
+            consumer = shutil.copytree(project / "build/consumer", directory / "java")
+            base = ["java", "-cp", f"{consumer}{os.pathsep}{consumer}/*"]
+            command = [*base, "Consumer"]
+
+            (jar,) = consumer.glob("s3-[0-9]*.jar")
+            sdk = jar.stem.removeprefix("s3-")
+            (junit,) = consumer.glob("junit-jupiter-engine-*.jar")
+            framework = junit.stem.removeprefix("junit-jupiter-engine-")
+
+            runtime = subprocess.check_output(
+                ["java", "--version"], env=env, encoding="ascii"
+            ).split()[1]
+
+            tests = [
+                *base,
+                "org.junit.platform.console.ConsoleLauncher",
+                "execute",
+                "--select-class=UploadTest",
+                "--fail-if-no-tests",
+                "--disable-ansi-colors",
+            ]
+        elif name == "dotnet":
+            consumer = shutil.copytree(
+                project / "bin/Release/net10.0", directory / "dotnet"
+            )
+
+            base = ["dotnet", str(consumer / "Consumer.dll")]
+            command = [*base, "pipe"]
+            tests = [*base, "-noColor", "-failSkips", "-failWarns"]
+
+            manifest = json.loads((consumer / "Consumer.deps.json").read_bytes())
+            libraries = [item.split("/") for item in manifest["libraries"]]
+
+            (sdk,) = [
+                version for package, version in libraries if package == "AWSSDK.S3"
+            ]
+
+            (framework,) = [
+                version for package, version in libraries if package == "xunit.v3"
+            ]
+
+            runtime = subprocess.check_output(
+                [*base, "version"], env=env, encoding="ascii"
+            ).strip()
+        else:
+            command = ["aws"]
+
+            version = subprocess.check_output(
+                ["aws", "--version"], env=env, encoding="ascii"
+            ).split()
+
+            sdk = version[0].removeprefix("aws-cli/")
+            runtime = version[1].removeprefix("Python/")
+
+        env.update(
+            PREVIEW_VERSIONS=json.dumps({name: [sdk, runtime]}),
+            PREVIEW_APPLICATION=json.dumps(command),
+        )
+
+        if framework is not None:
+
+            def invocations() -> int:
+                result = subprocess.run(
+                    tests, cwd=directory, env=env, capture_output=True, timeout=300
+                )
+
+                if result.returncode:
+                    raise ValueError(f"{name} framework checks failed")
+
+                return verify_invocations(
+                    name, result.stdout + result.stderr, directory
+                )
+
+            entry, scenario = (
+                ("junit", "invocations") if name == "java" else ("xunit", "transfer")
+            )
+
+            observe(
+                name,
+                entry,
+                scenario,
+                sdk,
+                runtime,
+                invocations,
+                env=env,
+                framework=framework,
+            )
+
+        suite = "test_aws_cli" if name == "aws-cli" else "test_preview.PreviewTests"
+        python_suite(env, suite, timeout=1200)
+
+        required = {
+            identity
+            for identity in required_cases(
+                env.get("MIKRIO_PREVIEW_LONG") == "1", full=True
+            )
+            if identity[0] == name
+        }
+
+        results = Path(env["MIKRIO_PREVIEW_RESULTS"])
+        validate(sdk_results(results, required), required)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
 
     parser.add_argument(
         "mode",
-        choices=("integrity", "phases", "storage", "listener"),
+        choices=(
+            "integrity",
+            "phases",
+            "storage",
+            "listener",
+            "testing",
+            "stdio",
+            "preview",
+            "java",
+            "dotnet",
+            "aws-cli",
+        ),
         default="storage",
         nargs="?",
+    )
+
+    parser.add_argument(
+        "--cli", type=Path, help="Extracted mikrio executable with its SQLite companion"
     )
 
     parser.add_argument("--node", default="node")
@@ -73,7 +500,7 @@ def main() -> None:
     )
 
     parser.add_argument(
-        "--go", help="Also run Go SDK tests using this Go executable (listener only)"
+        "--go", help="Go executable for the listener or preview SDK tests"
     )
 
     parser.add_argument(
@@ -86,31 +513,60 @@ def main() -> None:
 
     arguments = parser.parse_args()
 
-    if (arguments.suite or arguments.go) and arguments.mode != "listener":
+    if arguments.suite and arguments.mode != "listener":
         parser.error("additional suites require the listener fixture")
+
+    if arguments.go and arguments.mode not in {"listener", "preview"}:
+        parser.error("--go requires the listener or preview fixture")
+
+    if arguments.mode in {"java", "dotnet", "aws-cli"}:
+        if not arguments.cli:
+            parser.error("this consumer requires --cli")
+
+        test_client(arguments.mode, arguments.cli)
+        return
+
+    if arguments.cli:
+        parser.error("--cli requires a Java, .NET or AWS CLI consumer")
 
     os.environ.setdefault("CARGO_INCREMENTAL", "0")
 
     binary, runtime = build_fixture(
-        arguments.mode == "listener", arguments.offline, arguments.release
+        "stdio" if arguments.mode == "preview" else arguments.mode,
+        arguments.offline,
+        arguments.release,
     )
 
-    subprocess.run(
-        [
-            arguments.node,
-            "node_modules/typescript-compiler/bin/tsc",
-            "-p",
-            "tests/sdk/node/tsconfig.json",
-        ],
-        cwd=ROOT,
-        check=True,
-    )
+    if arguments.mode == "stdio":
+        test_stdio(binary, runtime)
+        return
+
+    if arguments.mode != "testing":
+        for project in ("packages/node", "tests/sdk/node"):
+            subprocess.run(
+                [
+                    arguments.node,
+                    "node_modules/typescript-compiler/bin/tsc",
+                    "-p",
+                    f"{project}/tsconfig.json",
+                ],
+                cwd=ROOT,
+                check=True,
+            )
+
+    if arguments.mode == "preview":
+        test_preview(
+            binary, runtime, arguments.node, arguments.go or "go", arguments.offline
+        )
+
+        return
 
     fixture = {
         "integrity": "tests::sdk_fixture::sdk_fixture_child",
         "phases": "tests::sdk_fixture::phase_fixture_child",
         "storage": "tests::sdk_fixture::storage_fixture_child",
         "listener": "listener_fixture_child",
+        "testing": "testing_fixture_child",
     }[arguments.mode]
 
     python_cases = {
@@ -118,6 +574,7 @@ def main() -> None:
         "phases": ["test_http_phases.PhaseTests"],
         "storage": ["test_http_storage.StorageTests"],
         "listener": ["test_http_listener.ListenerTests"],
+        "testing": ["test_http_testing.IsolationTests"],
     }[arguments.mode]
 
     with tempfile.TemporaryDirectory(prefix="mikrio-sdk-") as temporary:
@@ -145,15 +602,26 @@ def main() -> None:
 
         stage_runtime(runtime, directory)
         binary = Path(shutil.copy2(binary, directory / binary.name))
-        env = environment()
+
+        env = isolated_environment(directory)
         env["PYTHONPATH"] = str(ROOT / "tests/contract")
         records = directory / "results"
         records.mkdir()
         env["mikrio_sdk_live_record"] = str(records)
-        env["mikrio_fixture_store"] = str(directory / "store")
         session = directory / "session"
         session.touch(mode=0o600)
         env["mikrio_fixture_session"] = str(session)
+
+        if arguments.mode == "testing":
+            fixtures = directory / "fixtures"
+            fixtures.mkdir(mode=0o700)
+
+            child_env = dict(
+                env, TMPDIR=str(fixtures), TEMP=str(fixtures), TMP=str(fixtures)
+            )
+        else:
+            env["mikrio_fixture_store"] = str(directory / "store")
+            child_env = env
 
         with (directory / "fixture.log").open("w+", encoding="utf-8") as log:
             child = subprocess.Popen(
@@ -166,7 +634,7 @@ def main() -> None:
                     "--format=terse",
                 ],
                 cwd=ROOT,
-                env=env,
+                env=child_env,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=log,
@@ -194,9 +662,13 @@ def main() -> None:
                         raise RuntimeError("SDK fixture stopped before readiness")
 
                     if line.startswith("mikrio_ready "):
-                        env["mikrio_fixture_endpoint"] = line.removeprefix(
-                            "mikrio_ready "
-                        ).strip()
+                        if arguments.mode == "testing":
+                            if len(list(fixtures.iterdir())) != 2:
+                                raise RuntimeError("expected two independent fixtures")
+                        else:
+                            env["mikrio_fixture_endpoint"] = line.removeprefix(
+                                "mikrio_ready "
+                            ).strip()
 
                         break
 
@@ -211,26 +683,22 @@ def main() -> None:
                         mikrio_fixture_secret=secret,
                     )
 
-                subprocess.run(
-                    [sys.executable, "-m", "unittest", "-v", *python_cases],
-                    cwd=ROOT / "tests/sdk",
-                    env=env,
-                    check=True,
-                    timeout=90,
-                )
+                python_suite(env, *python_cases, timeout=90)
 
-                subprocess.run(
-                    [
-                        arguments.node,
-                        "--test",
-                        "--test-concurrency=1",
-                        f"dist/http-{arguments.mode}.test.mjs",
-                    ],
-                    cwd=ROOT / "tests/sdk/node",
-                    env=env,
-                    check=True,
-                    timeout=90,
-                )
+                if arguments.mode == "testing":
+                    assert child.stdin is not None
+                    child.stdin.write("close-first\n")
+                    child.stdin.flush()
+
+                    if messages.get(timeout=30) != "mikrio_closed first\n":
+                        raise RuntimeError("first fixture did not confirm shutdown")
+
+                    if len(list(fixtures.iterdir())) != 1:
+                        raise RuntimeError("expected only the surviving fixture")
+
+                    python_suite(env, "test_http_testing.SurvivorTests", timeout=30)
+                else:
+                    node_suite(arguments.node, env, arguments.mode, timeout=90)
 
                 if arguments.mode == "listener":
                     for suite in arguments.suite:
@@ -240,32 +708,8 @@ def main() -> None:
                             "transfers": "TransferTests",
                         }[suite]
 
-                        subprocess.run(
-                            [
-                                sys.executable,
-                                "-m",
-                                "unittest",
-                                "-v",
-                                f"test_http_{suite}.{case}",
-                            ],
-                            cwd=ROOT / "tests/sdk",
-                            env=env,
-                            check=True,
-                            timeout=300,
-                        )
-
-                        subprocess.run(
-                            [
-                                arguments.node,
-                                "--test",
-                                "--test-concurrency=1",
-                                f"dist/http-{suite}.test.mjs",
-                            ],
-                            cwd=ROOT / "tests/sdk/node",
-                            env=env,
-                            check=True,
-                            timeout=300,
-                        )
+                        python_suite(env, f"test_http_{suite}.{case}", timeout=300)
+                        node_suite(arguments.node, env, suite, timeout=300)
 
                     for case in go_cases:
                         if case != "revoked_key_denied_on_both_listeners":
@@ -291,31 +735,8 @@ def main() -> None:
                         timeout=30,
                     )
 
-                    subprocess.run(
-                        [
-                            sys.executable,
-                            "-m",
-                            "unittest",
-                            "-v",
-                            "test_http_listener.RevokedTests",
-                        ],
-                        cwd=ROOT / "tests/sdk",
-                        env=env,
-                        check=True,
-                        timeout=30,
-                    )
-
-                    subprocess.run(
-                        [
-                            arguments.node,
-                            "--test",
-                            "dist/http-listener-revoked.test.mjs",
-                        ],
-                        cwd=ROOT / "tests/sdk/node",
-                        env=env,
-                        check=True,
-                        timeout=30,
-                    )
+                    python_suite(env, "test_http_listener.RevokedTests", timeout=30)
+                    node_suite(arguments.node, env, "listener-revoked", timeout=30)
 
                     if arguments.go:
                         subprocess.run(
@@ -339,9 +760,18 @@ def main() -> None:
                     raise RuntimeError(
                         "SDK fixture shutdown or independent native assertions failed"
                     )
+
+                if arguments.mode == "testing" and any(fixtures.iterdir()):
+                    raise RuntimeError("fixture shutdown left temporary storage")
             finally:
                 if child.stdin is not None and not child.stdin.closed:
-                    child.stdin.close()
+                    with contextlib.suppress(BrokenPipeError):
+                        child.stdin.close()
+
+                if arguments.mode == "testing" and child.poll() is None:
+                    # The child closes both fixtures on EOF even if the SDK failed.
+                    with contextlib.suppress(subprocess.TimeoutExpired):
+                        child.wait(timeout=30)
 
                 if child.poll() is None:
                     child.kill()
@@ -353,8 +783,11 @@ def main() -> None:
                     child.stdout.close()
 
                 if child.returncode:
-                    log.seek(0)
-                    print(log.read(), file=sys.stderr)
+                    if arguments.mode == "testing":
+                        print("S3 fixture child failed", file=sys.stderr)
+                    else:
+                        log.seek(0)
+                        print(log.read(), file=sys.stderr)
 
 
 if __name__ == "__main__":

@@ -3,8 +3,8 @@
 use s3s::s3_error;
 
 use super::{
-    BucketName, ChecksumAlgorithm, Integrity, S3Request, S3Response, S3Result, Storage,
-    active_options, dto, error, identity, output, upload, wire_type,
+    BucketName, ChecksumAlgorithm, Dispatch, Integrity, S3Request, S3Response, S3Result, Storage,
+    active_options, dto, identity, output, upload, wire_type,
 };
 
 pub(in crate::storage) async fn parts(
@@ -25,23 +25,20 @@ pub(in crate::storage) async fn parts(
     let limit =
         mikrio_core::multipart::PartPageSize::new(limit).map_err(|_| s3_error!(InvalidArgument))?;
 
-    let page = storage
-        .0
-        .list_parts_http(
-            identity,
-            mikrio_core::multipart::ListPartsRequest {
-                upload: upload(
-                    &input.bucket,
-                    &input.key,
-                    &input.upload_id,
-                    &request.headers,
-                )?,
-                part_number_marker: marker,
-                max_parts: limit,
-            },
-        )
-        .await
-        .map_err(|error| error::operation(&error))?;
+    let operation = mikrio_core::multipart::ListPartsRequest {
+        upload: upload(
+            &input.bucket,
+            &input.key,
+            &input.upload_id,
+            &request.headers,
+        )?,
+        part_number_marker: marker,
+        max_parts: limit,
+    };
+
+    let page = Dispatch::new(&request.extensions)
+        .run(storage.0.list_parts_http(identity, operation))
+        .await?;
 
     let parts = page
         .parts
@@ -122,23 +119,19 @@ pub(in crate::storage) async fn uploads(
     let limit = mikrio_core::multipart::UploadPageSize::new(limit)
         .map_err(|_| s3_error!(InvalidArgument))?;
 
-    let page = storage
-        .0
-        .list_multipart_uploads_http(
-            identity,
-            mikrio_core::multipart::ListUploadsRequest {
-                bucket: BucketName::parse(&input.bucket)
-                    .map_err(|_| s3_error!(InvalidBucketName))?,
-                expected_owner: crate::access::expected_owner(&request.headers)?.map(str::to_owned),
-                prefix: input.prefix.clone(),
-                delimiter: input.delimiter.clone(),
-                key_marker: input.key_marker.clone(),
-                upload_id_marker: input.upload_id_marker.clone(),
-                max_uploads: limit,
-            },
-        )
-        .await
-        .map_err(|error| error::operation(&error))?;
+    let operation = mikrio_core::multipart::ListUploadsRequest {
+        bucket: BucketName::parse(&input.bucket).map_err(|_| s3_error!(InvalidBucketName))?,
+        expected_owner: crate::access::expected_owner(&request.headers)?.map(str::to_owned),
+        prefix: input.prefix.clone(),
+        delimiter: input.delimiter.clone(),
+        key_marker: input.key_marker.clone(),
+        upload_id_marker: input.upload_id_marker.clone(),
+        max_uploads: limit,
+    };
+
+    let page = Dispatch::new(&request.extensions)
+        .run(storage.0.list_multipart_uploads_http(identity, operation))
+        .await?;
 
     let encode = |value: String| {
         if encoded {

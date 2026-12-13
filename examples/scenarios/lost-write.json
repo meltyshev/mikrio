@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "buckets": ["reports"],
+  "rules": [
+    {
+      "id": "lost",
+      "match": {
+        "operation": "PutObject",
+        "bucket": "reports",
+        "key": "42"
+      },
+      "action": {
+        "type": "loseResponse"
+      }
+    }
+  ]
+}

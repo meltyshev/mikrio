@@ -5,7 +5,7 @@ use mikrio_core::object::{
 };
 use s3s::{S3Request, S3Response, S3Result, dto, s3_error};
 
-use super::{Storage, error, identity, integrity::Integrity, output};
+use super::{Dispatch, Storage, error, identity, integrity::Integrity, output};
 
 pub(super) async fn get(
     storage: &Storage,
@@ -58,24 +58,22 @@ pub(super) async fn get(
     let marker = u32::try_from(input.part_number_marker.unwrap_or(0))
         .map_err(|_| s3_error!(InvalidArgument))?;
 
-    let selected = storage
-        .0
-        .get_object_attributes_http(
-            identity(&request)?,
-            AttributesRequest {
-                bucket: BucketName::parse(&input.bucket)
-                    .map_err(|_| s3_error!(InvalidBucketName))?,
-                key: ObjectKey::parse(&input.key).map_err(|_| s3_error!(InvalidArgument))?,
-                expected_owner: crate::access::expected_owner(&request.headers)?.map(str::to_owned),
-                attributes: AttributeSelection::new(attributes)
-                    .map_err(|cause| error::operation(&cause))?,
-                max_parts: mikrio_core::multipart::PartPageSize::new(max_parts)
-                    .map_err(|_| s3_error!(InvalidArgument))?,
-                part_number_marker: marker,
-            },
-        )
-        .await
-        .map_err(|cause| error::operation(&cause))?;
+    let identity = identity(&request)?;
+
+    let operation = AttributesRequest {
+        bucket: BucketName::parse(&input.bucket).map_err(|_| s3_error!(InvalidBucketName))?,
+        key: ObjectKey::parse(&input.key).map_err(|_| s3_error!(InvalidArgument))?,
+        expected_owner: crate::access::expected_owner(&request.headers)?.map(str::to_owned),
+        attributes: AttributeSelection::new(attributes)
+            .map_err(|cause| error::operation(&cause))?,
+        max_parts: mikrio_core::multipart::PartPageSize::new(max_parts)
+            .map_err(|_| s3_error!(InvalidArgument))?,
+        part_number_marker: marker,
+    };
+
+    let selected = Dispatch::new(&request.extensions)
+        .run(storage.0.get_object_attributes_http(identity, operation))
+        .await?;
 
     Ok(S3Response::new(dto::GetObjectAttributesOutput {
         object_size: selected

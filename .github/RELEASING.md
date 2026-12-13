@@ -213,10 +213,13 @@ The native matrix builds and runs installed Python, Node.js, C/C++, and CLI
 checks on macOS arm64/x86_64, Linux arm64/x86_64, and Windows x86_64. Unix
 targets also exercise the attachment example and independent Go C consumer.
 Linux builds use digest-pinned manylinux 2.28 containers. Additional
-installed-package jobs reuse the archives on macOS arm64 and Linux arm64 to
-cover Node.js 22/24/26 and Python 3.13/3.14/3.15 before assembly. Wheel auditing
-must preserve the native files and shared SQLite identity; an audit that
-requires rewriting them fails.
+installed-package jobs reuse the archives on all five targets to cover Node.js
+22/24/26 and Python 3.13/3.14/3.15. Wheel auditing must preserve the native
+files and shared SQLite identity. An audit that requires rewriting them fails.
+
+The final check validates the
+[S3 fixture tests](../docs/building.md#s3-fixture-tests) across SDK hosts and
+installed runtimes, including the performance measurements on Linux x86_64.
 
 For validation without publication, run **Actions -> Checks -> Run workflow**
 with **Build and validate the complete release bundle** selected. This performs
@@ -224,9 +227,9 @@ the same validation and assembly, with read-only repository permissions and no
 registry credentials, tags, or publication. It is useful when developing build
 tooling; a release itself runs all of these checks before requesting approval.
 
-Every release includes fresh Rust, Node.js, and Python dependency audits. These
-automated checks do not replace release-specific testing or review of executable
-dependencies.
+Every release includes fresh dependency audits for Rust, Node.js, Python, Java,
+and .NET. These automated checks do not replace release-specific testing or
+review of executable dependencies.
 
 Actions are pinned to reviewed commits, build inputs remain locked, and new
 tools and container revisions follow the

@@ -17,7 +17,11 @@ node_modules/
 
 # Caches
 /.cache/
-/tests/sdk/node/.cache/
+/tests/sdk/*/.cache/
+/tests/sdk/java/.gradle/
+/tests/sdk/java/build/
+/tests/sdk/dotnet/bin/
+/tests/sdk/dotnet/obj/
 .mypy_cache/
 .pytest_cache/
 .ruff_cache/

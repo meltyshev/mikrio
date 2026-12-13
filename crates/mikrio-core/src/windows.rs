@@ -101,6 +101,74 @@ fn open_relative(
     disposition: u32,
     kind: u32,
 ) -> io::Result<File> {
+    open_entry(
+        directory,
+        name,
+        access,
+        disposition,
+        kind,
+        SHARING,
+        ptr::null(),
+    )
+}
+
+/// Acquire the handle and deny rename in the same operation as creation.
+#[cfg(feature = "testing")]
+pub(crate) fn fixture_directory(directory: &File, name: &str, create: bool) -> io::Result<File> {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+    };
+
+    let mut descriptor = ptr::null_mut();
+
+    if create {
+        // SAFETY: the static string specifies a protected, owner-only DACL.
+        // The converter initializes one LocalFree-owned allocation on success.
+        let converted = unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                windows_sys::core::w!("D:P(A;OICI;FA;;;OW)"),
+                SDDL_REVISION_1,
+                &raw mut descriptor,
+                ptr::null_mut(),
+            )
+        };
+
+        if converted == 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+
+    let opened = open_entry(
+        directory,
+        name,
+        GENERIC_READ | GENERIC_WRITE | DELETE,
+        if create { FILE_CREATE } else { FILE_OPEN },
+        FILE_DIRECTORY_FILE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE,
+        descriptor.cast(),
+    );
+
+    if !descriptor.is_null() {
+        // SAFETY: the converter transferred this allocation and the synchronous
+        // open has finished with it, including on failure.
+        unsafe { LocalFree(descriptor) };
+    }
+
+    let file = opened?;
+    validate_directory(&file)?;
+    Ok(file)
+}
+
+fn open_entry(
+    directory: &File,
+    name: &str,
+    access: u32,
+    disposition: u32,
+    kind: u32,
+    sharing: u32,
+    descriptor: *const windows_sys::Win32::Security::SECURITY_DESCRIPTOR,
+) -> io::Result<File> {
     let mut name = basename(name)?;
     let length = u16::try_from(name.len() * size_of::<u16>()).map_err(io::Error::other)?;
 
@@ -116,6 +184,7 @@ fn open_relative(
         ObjectName: &raw mut name,
         // No OBJ_INHERIT: a spawned process must not retain store protection.
         Attributes: OBJ_CASE_INSENSITIVE,
+        SecurityDescriptor: descriptor,
         ..Default::default()
     };
 
@@ -133,7 +202,7 @@ fn open_relative(
             &raw mut status,
             ptr::null(),
             0,
-            SHARING,
+            sharing,
             disposition,
             kind | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
             ptr::null(),
@@ -329,7 +398,10 @@ pub(crate) fn rename_new(
 
 pub(crate) fn unlink(directory: &File, name: &str) -> io::Result<()> {
     let file = open_existing_file(directory, name, DELETE | FILE_READ_ATTRIBUTES)?;
+    unlink_handle(&file)
+}
 
+pub(crate) fn unlink_handle(file: &File) -> io::Result<()> {
     let information = FILE_DISPOSITION_INFO_EX {
         Flags: FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
     };

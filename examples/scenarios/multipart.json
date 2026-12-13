@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "buckets": ["photos"],
+  "rules": [
+    {
+      "id": "pause-first",
+      "match": {
+        "operation": "UploadPart",
+        "bucket": "photos",
+        "key": "video.mp4",
+        "partNumber": 1
+      },
+      "action": {
+        "type": "delay",
+        "ms": 250
+      }
+    },
+    {
+      "id": "retry-third-part",
+      "match": {
+        "operation": "UploadPart",
+        "bucket": "photos",
+        "key": "video.mp4",
+        "partNumber": 3
+      },
+      "action": {
+        "type": "fail",
+        "code": "SlowDown"
+      },
+      "times": 2
+    },
+    {
+      "id": "lost-completion",
+      "match": {
+        "operation": "CompleteMultipartUpload",
+        "bucket": "photos",
+        "key": "video.mp4"
+      },
+      "action": {
+        "type": "loseResponse"
+      }
+    }
+  ]
+}

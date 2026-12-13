@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 import { test, type TestContext } from "node:test";
 import { Store, StorageError } from "@mikrio/node";
+import { startS3Test } from "@mikrio/node/testing";
 
 const GUARD_HELPER_PATH = fileURLToPath(
   new URL("./native_guard.py", import.meta.url),
@@ -967,6 +968,7 @@ await test(
       await live.close();
     });
 
+    await using fixture = await startS3Test();
     const blockedPath = join(path, "blocked");
 
     const initial = await phase(
@@ -1014,12 +1016,29 @@ await test(
     });
 
     try {
+      await assert.rejects(startS3Test({ buckets: ["BAD"] }), {
+        code: "InvalidScenario",
+        closed: true,
+      });
+
+      await assert.rejects(startS3Test(), { code: "OpenFailed", closed: true });
+
       await phase(
         testContext,
         "Close during saturated admission",
         live.close(),
         2_000,
       );
+
+      // Keep every slot occupied until the fixture has also removed its store.
+      const final = await phase(
+        testContext,
+        "Dispose S3 fixture during saturated admission",
+        fixture.close(),
+        10_000,
+      );
+
+      assert.equal(final.closed, true);
     } finally {
       abort();
     }

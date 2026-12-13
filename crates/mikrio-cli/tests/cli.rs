@@ -18,6 +18,12 @@ mod diagnostics;
 mod failures;
 #[path = "cli/listener.rs"]
 mod listener;
+#[path = "../../mikrio-core/tests/support/python.rs"]
+mod python;
+#[path = "cli/runner.rs"]
+mod runner;
+#[path = "cli/stdio.rs"]
+mod stdio;
 #[path = "cli/support.rs"]
 mod support;
 
@@ -32,6 +38,9 @@ fn every_command_help_matches_the_reviewed_baseline() -> TestResult {
         ("", include_str!("help/root.txt")),
         ("init", include_str!("help/init.txt")),
         ("serve", include_str!("help/serve.txt")),
+        ("test", include_str!("help/test.txt")),
+        ("test run", include_str!("help/test-run.txt")),
+        ("test stdio", include_str!("help/test-stdio.txt")),
         ("principal", include_str!("help/principal.txt")),
         (
             "principal create",
@@ -93,6 +102,11 @@ fn help_and_version_ignore_configuration_and_have_no_store_effects() -> TestResu
         vec!["access-key", "-h"],
         vec!["policy", "--json", "--help"],
         vec!["policy", "apply", "--json", "--help"],
+        vec!["help", "test"],
+        vec!["help", "test", "stdio"],
+        vec!["help", "test", "run"],
+        vec!["test", "help", "--json", "run"],
+        vec!["test", "help", "--json", "stdio"],
         vec!["help", "policy", "apply"],
         vec!["--json", "help", "serve"],
         vec!["help", "--json", "policy", "apply"],
@@ -129,6 +143,15 @@ fn invalid_grammar_is_structured_and_never_opens_storage() -> TestResult {
         vec!["--json"],
         vec!["--json", "principal"],
         vec!["--json", "unknown"],
+        vec!["--json", "test", "stdio"],
+        vec!["test", "--json", "stdio"],
+        vec!["test", "stdio", "--json"],
+        vec!["--json", "test", "run"],
+        vec!["test", "--json", "run", "--"],
+        vec!["--json", "test", "run", "--", "private-sentinel"],
+        vec!["test", "--json", "run", "--", "private-sentinel"],
+        vec!["--json", "test", "stdio", "--host=localhost"],
+        vec!["--json", "test", "stdio", "--version"],
         vec!["--json", "serve"],
         vec!["serve", "store", "--json", "--port", "0", "--port=1"],
         vec!["--json", "principal", "list", "store", "--json"],
@@ -218,6 +241,8 @@ fn grammar_errors_redact_private_arguments_and_keep_static_usage() -> TestResult
 
     let cases = [
         (vec![private], None),
+        (vec!["test", "run", private], Some("test run")),
+        (vec!["test", "stdio", private], Some("test stdio")),
         (vec!["principal", private], None),
         (vec!["help", private], None),
         (vec!["init", "store", private], Some("init")),

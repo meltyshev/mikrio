@@ -4,7 +4,7 @@ use mikrio_core::object::{BucketName, ListObjectsRequest, ObjectPageSize};
 use s3s::dto::{CommonPrefix, ListObjectsV2Input, ListObjectsV2Output, Object, ObjectStorageClass};
 use s3s::{S3Request, S3Response, S3Result, s3_error};
 
-use super::{Storage, error, identity, integrity, output};
+use super::{Dispatch, Storage, identity, integrity, output};
 
 pub(super) async fn objects(
     storage: &Storage,
@@ -37,23 +37,19 @@ pub(super) async fn objects(
 
     let max_keys = ObjectPageSize::new(max_keys).map_err(|_| s3_error!(InvalidArgument))?;
 
-    let page = storage
-        .0
-        .list_objects_v2_http(
-            identity,
-            ListObjectsRequest {
-                bucket: BucketName::parse(&input.bucket)
-                    .map_err(|_| s3_error!(InvalidBucketName))?,
-                expected_owner: input.expected_bucket_owner,
-                prefix: input.prefix.clone(),
-                delimiter: input.delimiter.clone(),
-                start_after: input.start_after.clone(),
-                continuation_token: input.continuation_token.clone(),
-                max_keys,
-            },
-        )
-        .await
-        .map_err(|error| error::operation(&error))?;
+    let operation = ListObjectsRequest {
+        bucket: BucketName::parse(&input.bucket).map_err(|_| s3_error!(InvalidBucketName))?,
+        expected_owner: input.expected_bucket_owner,
+        prefix: input.prefix.clone(),
+        delimiter: input.delimiter.clone(),
+        start_after: input.start_after.clone(),
+        continuation_token: input.continuation_token.clone(),
+        max_keys,
+    };
+
+    let page = Dispatch::new(&request.extensions)
+        .run(storage.0.list_objects_v2_http(identity, operation))
+        .await?;
 
     let encode = |value: String| {
         if encoded {
@@ -139,19 +135,16 @@ pub(super) async fn buckets(
         None
     };
 
-    let page = storage
-        .0
-        .list_buckets_http(
-            identity,
-            ListBucketsRequest {
-                prefix: input.prefix.clone(),
-                continuation_token: input.continuation_token,
-                max_buckets,
-                bucket_region: input.bucket_region,
-            },
-        )
-        .await
-        .map_err(|error| error::operation(&error))?;
+    let operation = ListBucketsRequest {
+        prefix: input.prefix.clone(),
+        continuation_token: input.continuation_token,
+        max_buckets,
+        bucket_region: input.bucket_region,
+    };
+
+    let page = Dispatch::new(&request.extensions)
+        .run(storage.0.list_buckets_http(identity, operation))
+        .await?;
 
     let buckets = page
         .buckets
