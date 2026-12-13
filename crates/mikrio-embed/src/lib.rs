@@ -4,7 +4,7 @@
 //! Last-owner shutdown happens on its driver thread, never inside a finalizer.
 
 use std::fmt;
-use std::future::Future;
+use std::future::{Future, poll_fn};
 use std::io;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -13,7 +13,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use tokio::runtime::Handle;
-use tokio::sync::{Semaphore, oneshot};
+use tokio::sync::{Semaphore, oneshot, watch};
 use tokio::task::AbortHandle;
 
 pub mod body;
@@ -308,6 +308,29 @@ impl<T> Drop for PendingInner<T> {
     fn drop(&mut self) {
         self.abort.abort();
     }
+}
+
+/// Poll work until a one-way stop signal changes from false to true.
+/// A stop or the loss of all senders takes priority over a ready result.
+pub async fn until_stopped<T>(
+    stopped: &mut watch::Receiver<bool>,
+    future: impl Future<Output = T>,
+) -> Option<T> {
+    if *stopped.borrow() {
+        return None;
+    }
+
+    let mut future = std::pin::pin!(future);
+    let mut changed = std::pin::pin!(stopped.changed());
+
+    poll_fn(|context| {
+        if changed.as_mut().poll(context).is_ready() {
+            return Poll::Ready(None);
+        }
+
+        future.as_mut().poll(context).map(Some)
+    })
+    .await
 }
 
 struct Contained<F>(Pin<Box<F>>);

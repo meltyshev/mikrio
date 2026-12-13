@@ -118,11 +118,7 @@ impl DeleteObjectInputBuilder {
     /// for an invalid key, account assertion or entity-tag condition.
     pub fn build(self) -> Result<DeleteObjectInput, StorageError> {
         let object = ObjectRef::new(&self.bucket, &self.key)?;
-
-        if let Some(account) = &self.expected_bucket_owner {
-            mikrio_core::access::validate_account_id(account)
-                .map_err(StorageError::from_identity)?;
-        }
+        crate::bucket::validate_owner(self.expected_bucket_owner.as_deref())?;
 
         if let Some(condition) = &self.if_match {
             mikrio_core::object::validate_entity_tag_condition(condition)
@@ -154,15 +150,8 @@ impl crate::Store {
     ) -> Result<DeleteObjectOutput, StorageError> {
         let (bucket, key) = input.object.into_core();
 
-        let request = mikrio_core::object::ReadRequest {
-            bucket,
-            key,
-            expected_owner: input.expected_bucket_owner,
-            conditions: mikrio_core::object::ReadConditions::default(),
-            range: None,
-            part_number: None,
-            response: mikrio_core::object::Representation::default(),
-        };
+        let request =
+            mikrio_core::object::ReadRequest::new(bucket, key, input.expected_bucket_owner);
 
         self.connection
             .delete_object(request, input.if_match)

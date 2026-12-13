@@ -114,6 +114,7 @@ fn earliest_matching_abort_rule_controls_upload_retirement() -> TestResult {
     let directory = TestDirectory::new()?.retain_on_failure();
     let mut database = initialized(&directory)?;
     let input = request();
+
     database.initiate_multipart(
         &Authority::Native,
         &input,

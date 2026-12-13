@@ -213,7 +213,7 @@ impl CreateMultipartUploadInputBuilder {
     /// # Errors
     /// Rejects invalid identities, representation, tags and checksum pairs.
     pub fn build(self) -> Result<CreateMultipartUploadInput, StorageError> {
-        super::validate_owner(self.expected_bucket_owner.as_deref())?;
+        crate::bucket::validate_owner(self.expected_bucket_owner.as_deref())?;
 
         let tags = self
             .tags

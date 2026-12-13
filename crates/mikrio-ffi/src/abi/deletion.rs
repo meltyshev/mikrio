@@ -1,6 +1,6 @@
 //! Detached batch arrays and error-owned progress; foreign inputs never escape.
 
-use super::{Error, MutationOutcome, Span, StoreHandle, entry, handles, output, required, sized};
+use super::{Error, MutationOutcome, Span, StoreHandle, entry, output, required, sized};
 
 #[repr(C)]
 pub(super) struct ObjectIdentifier {
@@ -101,13 +101,7 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_delete_objects(
 
             let input = builder.build()?;
 
-            let store = owner.store.clone();
-
-            let pending = owner
-                .runtime
-                .submit(async move { store.delete_objects(input).await })?;
-
-            let value = handles::wait_mutation(pending)??;
+            let value = owner.mutate(|store| async move { store.delete_objects(input).await })?;
             *result = Box::into_raw(Box::new(value));
             Ok(())
         })

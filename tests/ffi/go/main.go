@@ -1,8 +1,8 @@
-// A private cgo consumer of the installed C library. No engine implementation or
-// Go pointers are retained by C. Build paths are supplied through CGO_* variables.
+// This consumer uses the installed C library. C never retains Go pointers.
 package main
 
 /*
+#cgo LDFLAGS: -lmikrio
 #include <stdlib.h>
 #include "mikrio.h"
 */

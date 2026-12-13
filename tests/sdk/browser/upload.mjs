@@ -214,6 +214,7 @@ async function formPost(page) {
   });
 
   await using listener = await store.listen({ host: "127.0.0.1", port: 0 });
+
   const storage = new S3Storage({
     ...config.storage,
     endpoint: listener.endpoint,

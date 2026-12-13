@@ -178,6 +178,7 @@ fn eligible(
 
     let deadline = abort_at(selected.anchor, days)
         .map_err(|error| OperationError::caused(OperationFailure::InvalidArgument, error))?;
+
     Ok(now >= deadline)
 }
 

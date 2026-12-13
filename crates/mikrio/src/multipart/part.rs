@@ -70,7 +70,7 @@ impl UploadPartInput {
     /// Account assertion without authorization.
     #[must_use]
     pub fn expected_bucket_owner(&self) -> Option<&str> {
-        self.upload.owner.as_deref()
+        self.upload.expected_owner.as_deref()
     }
 
     /// Original part position, 1 through 10,000.

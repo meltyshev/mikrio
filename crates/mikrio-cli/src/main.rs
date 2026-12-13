@@ -38,6 +38,7 @@ fn main() -> ExitCode {
             }
 
             let mut reporter = Reporter::new(io::stdout(), io::stderr(), false, None);
+
             reporter.error(&Failure::io(
                 Phase::Output,
                 "cannot write help or version output",
@@ -101,6 +102,7 @@ async fn run(
     };
 
     let cancellation = shutdown.cancellation();
+
     let request = match shutdown
         .settle(configuration::prepare(&arguments, cancellation))
         .await
@@ -150,6 +152,7 @@ async fn run(
     }
 
     let mutation = request.operation.is_mutation();
+
     let result = shutdown
         .settle(command::execute(&store, request.operation))
         .await;
@@ -195,6 +198,7 @@ async fn bootstrap(
             // This is a multi-step setup, not a whole-command transaction. Keep
             // the engine's per-operation outcome without inventing a batch one.
             let mut failure = Failure::storage(Phase::Operation, &error, false);
+
             failure.message.push_str(
                 "; this outcome describes the failed bucket operation; earlier setup may have committed",
             );

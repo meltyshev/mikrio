@@ -1,8 +1,8 @@
 //! Borrow CORS inputs only within entry calls; result views borrow owned outputs.
 
 use super::{
-    Error, MutationOutcome, OptionalI64, OptionalU64, Span, StoreHandle, entry, handles, output,
-    required, sized,
+    Error, MutationOutcome, OptionalI64, OptionalU64, Span, StoreHandle, entry, output, required,
+    sized,
 };
 
 #[derive(Clone, Copy)]
@@ -343,13 +343,7 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_put_bucket_cors(
 
             let input = builder.build()?;
 
-            let store = owner.store.clone();
-
-            let pending = owner
-                .runtime
-                .submit(async move { store.put_bucket_cors(input).await })?;
-
-            handles::wait_mutation(pending)??;
+            owner.mutate(|store| async move { store.put_bucket_cors(input).await })?;
             Ok(())
         })
     }
@@ -391,13 +385,7 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_get_bucket_cors(
 
             let input = builder.build()?;
 
-            let store = owner.store.clone();
-
-            let pending = owner
-                .runtime
-                .submit(async move { store.get_bucket_cors(input).await })?;
-
-            let value = handles::wait(pending)??;
+            let value = owner.call(|store| async move { store.get_bucket_cors(input).await })?;
             *result = Box::into_raw(Box::new(value));
             Ok(())
         })
@@ -438,13 +426,7 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_delete_bucket_cors(
 
             let input = builder.build()?;
 
-            let store = owner.store.clone();
-
-            let pending = owner
-                .runtime
-                .submit(async move { store.delete_bucket_cors(input).await })?;
-
-            handles::wait_mutation(pending)??;
+            owner.mutate(|store| async move { store.delete_bucket_cors(input).await })?;
             Ok(())
         })
     }

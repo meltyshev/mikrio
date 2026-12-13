@@ -196,6 +196,7 @@ fn interruptions(kind: &str, points: &[(&str, usize)], layout: Layout) -> TestRe
                         257
                     }
                 );
+
                 assert_eq!(ledger(&path, orphan)?.as_deref(), Some("deleting"));
             }
 

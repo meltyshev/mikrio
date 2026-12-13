@@ -51,6 +51,7 @@ async fn upload(fixture: &S3Test) -> Result<(), Error> {
     }
 
     put().await?;
+
     let saved = client
         .get_object()
         .bucket("photos")

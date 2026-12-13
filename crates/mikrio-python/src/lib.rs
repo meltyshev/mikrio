@@ -2,12 +2,11 @@
 
 use std::collections::HashSet;
 use std::error::Error;
-use std::future::Future;
 use std::sync::Arc;
-use std::time::Duration;
 
-use mikrio::{OpenOptions, Store as NativeStore};
-use mikrio_embed::{CloseGate, HostError, HostRuntime, Pending, ProcessBound, check_process};
+use mikrio::OpenOptions;
+use mikrio_embed::body::split_get;
+use mikrio_embed::{CloseGate, HostError, HostRuntime, ProcessBound, check_process};
 use pyo3::create_exception;
 use pyo3::exceptions::{PyBaseException, PyException, PyOSError, PyRuntimeError, PyTypeError};
 use pyo3::prelude::*;
@@ -26,12 +25,15 @@ mod multipart;
 mod object_attributes;
 mod object_tagging;
 mod outputs;
+mod runtime;
 mod testing;
 mod upload;
 mod values;
 
 #[cfg(test)]
 mod tests;
+
+use runtime::{StoreOwner, wait, wait_close};
 
 create_exception!(mikrio, StorageError, PyException);
 
@@ -45,12 +47,6 @@ struct StoreInfo {
     region: String,
 }
 
-struct Owner {
-    store: NativeStore,
-    runtime: Arc<HostRuntime>,
-    close: CloseGate,
-}
-
 /// Synchronous trusted access to a local store through one owned connection.
 ///
 /// Use a context manager or close explicitly to settle native work. Blocking waits
@@ -58,8 +54,14 @@ struct Owner {
 /// establish that a mutation rolled back. Inherited handles cannot be used after fork.
 #[pyclass(frozen, module = "mikrio")]
 struct Store {
-    owner: ProcessBound<Owner>,
+    owner: ProcessBound<StoreOwner>,
     info: StoreInfo,
+}
+
+impl Store {
+    fn owner(&self) -> PyResult<&StoreOwner> {
+        self.owner.get().map_err(|error| host_error(&error))
+    }
 }
 
 #[pymethods]
@@ -142,7 +144,7 @@ impl Store {
         diagnostics::start(py, &diagnostics)?;
 
         Ok(Self {
-            owner: ProcessBound::new(Owner {
+            owner: ProcessBound::new(StoreOwner {
                 store,
                 runtime,
                 close: CloseGate::default(),
@@ -153,7 +155,7 @@ impl Store {
 
     #[getter]
     fn info(&self) -> PyResult<StoreInfo> {
-        self.owner.get().map_err(|error| host_error(&error))?;
+        self.owner()?;
         Ok(self.info.clone())
     }
 
@@ -178,7 +180,7 @@ impl Store {
     /// Repeated calls join shutdown. A `ShutdownFailed` error retains ownership for
     /// another close attempt; independent connections remain usable.
     fn close(&self, py: Python<'_>) -> PyResult<()> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
         let store = owner.store.clone();
 
         let pending = owner
@@ -186,11 +188,11 @@ impl Store {
             .begin(&owner.runtime, async move { store.close().await })
             .map_err(|error| host_error(&error))?;
 
-        wait_close(py, &pending)
+        wait_close(py, &pending, native_error)
     }
 
     fn __enter__(slf: PyRef<'_, Self>) -> PyResult<PyRef<'_, Self>> {
-        slf.owner.get().map_err(|error| host_error(&error))?;
+        slf.owner()?;
         Ok(slf)
     }
 
@@ -205,15 +207,8 @@ impl Store {
     }
 
     fn get_owner_info(&self, py: Python<'_>) -> PyResult<admin::OwnerInfo> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.get_owner_info().await })
-            .map_err(|error| host_error(&error))?;
-
-        let output = wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        let owner = self.owner()?;
+        let output = owner.call(py, |store| async move { store.get_owner_info().await })?;
 
         Ok(admin::OwnerInfo::new(&output))
     }
@@ -224,7 +219,7 @@ impl Store {
         py: Python<'_>,
         name: &Bound<'_, PyString>,
     ) -> PyResult<admin::PrincipalInfo> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
 
         let builder = mikrio::CreatePrincipalInput::builder(
             values::string(name).map_err(|error| before_mutation(py, error))?,
@@ -234,14 +229,10 @@ impl Store {
             .build()
             .map_err(|error| mutation_error(py, &error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.create_principal(input).await })
-            .map_err(|error| before_mutation(py, host_error(&error)))?;
-
-        let output = mutation_wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        let output = owner.mutate(
+            py,
+            |store| async move { store.create_principal(input).await },
+        )?;
 
         admin::PrincipalInfo::new(py, &output)
     }
@@ -252,18 +243,11 @@ impl Store {
         py: Python<'_>,
         principal_id: &Bound<'_, PyString>,
     ) -> PyResult<admin::PrincipalInfo> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
         let builder = mikrio::GetPrincipalInput::builder(values::string(principal_id)?);
         let input = builder.build().map_err(|error| native_error(py, &error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.get_principal(input).await })
-            .map_err(|error| host_error(&error))?;
-
-        let output = wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        let output = owner.call(py, |store| async move { store.get_principal(input).await })?;
 
         admin::PrincipalInfo::new(py, &output)
     }
@@ -275,7 +259,7 @@ impl Store {
         principal_id: &Bound<'_, PyString>,
         is_enabled: &Bound<'_, PyBool>,
     ) -> PyResult<admin::PrincipalInfo> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
 
         let builder = mikrio::SetPrincipalEnabledInput::builder(
             values::string(principal_id).map_err(|error| before_mutation(py, error))?,
@@ -286,14 +270,9 @@ impl Store {
             .build()
             .map_err(|error| mutation_error(py, &error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.set_principal_enabled(input).await })
-            .map_err(|error| before_mutation(py, host_error(&error)))?;
-
-        let output = mutation_wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        let output = owner.mutate(py, |store| async move {
+            store.set_principal_enabled(input).await
+        })?;
 
         admin::PrincipalInfo::new(py, &output)
     }
@@ -304,7 +283,7 @@ impl Store {
         py: Python<'_>,
         principal_id: &Bound<'_, PyString>,
     ) -> PyResult<admin::DeletePrincipalOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
 
         let builder = mikrio::DeletePrincipalInput::builder(
             values::string(principal_id).map_err(|error| before_mutation(py, error))?,
@@ -314,14 +293,10 @@ impl Store {
             .build()
             .map_err(|error| mutation_error(py, &error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.delete_principal(input).await })
-            .map_err(|error| before_mutation(py, host_error(&error)))?;
-
-        mutation_wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        owner.mutate(
+            py,
+            |store| async move { store.delete_principal(input).await },
+        )?;
 
         Ok(admin::DeletePrincipalOutput {})
     }
@@ -333,7 +308,7 @@ impl Store {
         principal_id: &Bound<'_, PyString>,
         document: &Bound<'_, PyString>,
     ) -> PyResult<admin::PutPrincipalPolicyOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
 
         let builder = mikrio::PutPrincipalPolicyInput::builder(
             values::string(principal_id).map_err(|error| before_mutation(py, error))?,
@@ -344,14 +319,9 @@ impl Store {
             .build()
             .map_err(|error| mutation_error(py, &error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.put_principal_policy(input).await })
-            .map_err(|error| before_mutation(py, host_error(&error)))?;
-
-        mutation_wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        owner.mutate(py, |store| async move {
+            store.put_principal_policy(input).await
+        })?;
 
         Ok(admin::PutPrincipalPolicyOutput {})
     }
@@ -362,18 +332,13 @@ impl Store {
         py: Python<'_>,
         principal_id: &Bound<'_, PyString>,
     ) -> PyResult<admin::GetPrincipalPolicyOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
         let builder = mikrio::GetPrincipalPolicyInput::builder(values::string(principal_id)?);
         let input = builder.build().map_err(|error| native_error(py, &error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.get_principal_policy(input).await })
-            .map_err(|error| host_error(&error))?;
-
-        let output = wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        let output = owner.call(py, |store| async move {
+            store.get_principal_policy(input).await
+        })?;
 
         Ok(admin::GetPrincipalPolicyOutput::new(&output))
     }
@@ -384,7 +349,7 @@ impl Store {
         py: Python<'_>,
         principal_id: &Bound<'_, PyString>,
     ) -> PyResult<admin::DeletePrincipalPolicyOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
 
         let builder = mikrio::DeletePrincipalPolicyInput::builder(
             values::string(principal_id).map_err(|error| before_mutation(py, error))?,
@@ -394,14 +359,9 @@ impl Store {
             .build()
             .map_err(|error| mutation_error(py, &error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.delete_principal_policy(input).await })
-            .map_err(|error| before_mutation(py, host_error(&error)))?;
-
-        mutation_wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        owner.mutate(py, |store| async move {
+            store.delete_principal_policy(input).await
+        })?;
 
         Ok(admin::DeletePrincipalPolicyOutput {})
     }
@@ -412,7 +372,7 @@ impl Store {
         py: Python<'_>,
         principal_id: &Bound<'_, PyString>,
     ) -> PyResult<admin::CreateAccessKeyOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
 
         let builder = mikrio::CreateAccessKeyInput::builder(
             values::string(principal_id).map_err(|error| before_mutation(py, error))?,
@@ -422,14 +382,10 @@ impl Store {
             .build()
             .map_err(|error| mutation_error(py, &error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.create_access_key(input).await })
-            .map_err(|error| before_mutation(py, host_error(&error)))?;
-
-        let output = mutation_wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        let output = owner.mutate(
+            py,
+            |store| async move { store.create_access_key(input).await },
+        )?;
 
         admin::CreateAccessKeyOutput::new(py, &output)
     }
@@ -441,7 +397,7 @@ impl Store {
         principal_id: &Bound<'_, PyString>,
         access_key_id: &Bound<'_, PyString>,
     ) -> PyResult<admin::DeleteAccessKeyOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
 
         let builder = mikrio::DeleteAccessKeyInput::builder(
             values::string(principal_id).map_err(|error| before_mutation(py, error))?,
@@ -452,14 +408,10 @@ impl Store {
             .build()
             .map_err(|error| mutation_error(py, &error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.delete_access_key(input).await })
-            .map_err(|error| before_mutation(py, host_error(&error)))?;
-
-        mutation_wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        owner.mutate(
+            py,
+            |store| async move { store.delete_access_key(input).await },
+        )?;
 
         Ok(admin::DeleteAccessKeyOutput {})
     }
@@ -471,7 +423,7 @@ impl Store {
         max_results: Option<&Bound<'_, PyAny>>,
         continuation_token: Option<&Bound<'_, PyString>>,
     ) -> PyResult<admin::ListPrincipalsOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
         let mut builder = mikrio::ListPrincipalsInput::builder();
 
         if let Some(value) = max_results {
@@ -492,14 +444,10 @@ impl Store {
 
         let input = builder.build().map_err(|error| native_error(py, &error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.list_principals(input).await })
-            .map_err(|error| host_error(&error))?;
-
-        let output = wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        let output = owner.call(
+            py,
+            |store| async move { store.list_principals(input).await },
+        )?;
 
         admin::ListPrincipalsOutput::new(py, &output)
     }
@@ -512,7 +460,7 @@ impl Store {
         max_results: Option<&Bound<'_, PyAny>>,
         continuation_token: Option<&Bound<'_, PyString>>,
     ) -> PyResult<admin::ListAccessKeysOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
         let mut builder = mikrio::ListAccessKeysInput::builder(values::string(principal_id)?);
 
         if let Some(value) = max_results {
@@ -533,14 +481,10 @@ impl Store {
 
         let input = builder.build().map_err(|error| native_error(py, &error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.list_access_keys(input).await })
-            .map_err(|error| host_error(&error))?;
-
-        let output = wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        let output = owner.call(
+            py,
+            |store| async move { store.list_access_keys(input).await },
+        )?;
 
         admin::ListAccessKeysOutput::new(py, &output)
     }
@@ -556,7 +500,7 @@ impl Store {
         max_parts: Option<&Bound<'_, PyAny>>,
         part_number_marker: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<object_attributes::GetObjectAttributesOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
 
         let mut builder = mikrio::GetObjectAttributesInput::builder(
             values::string(bucket)?,
@@ -578,14 +522,9 @@ impl Store {
 
         let input = builder.build().map_err(|error| native_error(py, &error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.get_object_attributes(input).await })
-            .map_err(|error| host_error(&error))?;
-
-        let output = wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        let output = owner.call(py, |store| async move {
+            store.get_object_attributes(input).await
+        })?;
 
         object_attributes::GetObjectAttributesOutput::new(py, &output)
     }
@@ -598,7 +537,7 @@ impl Store {
         key: &Bound<'_, PyString>,
         expected_bucket_owner: Option<&Bound<'_, PyString>>,
     ) -> PyResult<object_tagging::GetObjectTaggingOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
 
         let mut builder =
             mikrio::GetObjectTaggingInput::builder(values::string(bucket)?, values::string(key)?);
@@ -609,14 +548,10 @@ impl Store {
 
         let input = builder.build().map_err(|error| native_error(py, &error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.get_object_tagging(input).await })
-            .map_err(|error| host_error(&error))?;
-
-        let output = wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        let output = owner.call(
+            py,
+            |store| async move { store.get_object_tagging(input).await },
+        )?;
 
         object_tagging::GetObjectTaggingOutput::new(py, &output)
     }
@@ -630,7 +565,7 @@ impl Store {
         tags: &Bound<'_, PyAny>,
         expected_bucket_owner: Option<&Bound<'_, PyString>>,
     ) -> PyResult<object_tagging::PutObjectTaggingOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
 
         let input = (|| {
             let mut builder = mikrio::PutObjectTaggingInput::builder(
@@ -647,14 +582,10 @@ impl Store {
         })()
         .map_err(|error| before_mutation(py, error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.put_object_tagging(input).await })
-            .map_err(|error| before_mutation(py, host_error(&error)))?;
-
-        mutation_wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        owner.mutate(
+            py,
+            |store| async move { store.put_object_tagging(input).await },
+        )?;
 
         Ok(object_tagging::PutObjectTaggingOutput {})
     }
@@ -667,7 +598,7 @@ impl Store {
         key: &Bound<'_, PyString>,
         expected_bucket_owner: Option<&Bound<'_, PyString>>,
     ) -> PyResult<object_tagging::DeleteObjectTaggingOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
 
         let input = (|| {
             let mut builder = mikrio::DeleteObjectTaggingInput::builder(
@@ -683,14 +614,9 @@ impl Store {
         })()
         .map_err(|error| before_mutation(py, error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.delete_object_tagging(input).await })
-            .map_err(|error| before_mutation(py, host_error(&error)))?;
-
-        mutation_wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        owner.mutate(py, |store| async move {
+            store.delete_object_tagging(input).await
+        })?;
 
         Ok(object_tagging::DeleteObjectTaggingOutput {})
     }
@@ -703,7 +629,7 @@ impl Store {
         cors_rules: &Bound<'_, PyAny>,
         expected_bucket_owner: Option<&Bound<'_, PyString>>,
     ) -> PyResult<cors::PutBucketCorsOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
 
         let input = (|| {
             let mut builder = mikrio::PutBucketCorsInput::builder(
@@ -719,14 +645,10 @@ impl Store {
         })()
         .map_err(|error| before_mutation(py, error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.put_bucket_cors(input).await })
-            .map_err(|error| before_mutation(py, host_error(&error)))?;
-
-        mutation_wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        owner.mutate(
+            py,
+            |store| async move { store.put_bucket_cors(input).await },
+        )?;
 
         Ok(cors::PutBucketCorsOutput {})
     }
@@ -738,7 +660,7 @@ impl Store {
         bucket: &Bound<'_, PyString>,
         expected_bucket_owner: Option<&Bound<'_, PyString>>,
     ) -> PyResult<cors::GetBucketCorsOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
 
         let mut builder = mikrio::GetBucketCorsInput::builder(values::string(bucket)?);
 
@@ -748,14 +670,10 @@ impl Store {
 
         let input = builder.build().map_err(|error| native_error(py, &error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.get_bucket_cors(input).await })
-            .map_err(|error| host_error(&error))?;
-
-        let output = wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        let output = owner.call(
+            py,
+            |store| async move { store.get_bucket_cors(input).await },
+        )?;
 
         cors::GetBucketCorsOutput::new(py, &output)
     }
@@ -767,7 +685,7 @@ impl Store {
         bucket: &Bound<'_, PyString>,
         expected_bucket_owner: Option<&Bound<'_, PyString>>,
     ) -> PyResult<cors::DeleteBucketCorsOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
 
         let input = (|| {
             let mut builder = mikrio::DeleteBucketCorsInput::builder(values::string(bucket)?);
@@ -780,14 +698,10 @@ impl Store {
         })()
         .map_err(|error| before_mutation(py, error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.delete_bucket_cors(input).await })
-            .map_err(|error| before_mutation(py, host_error(&error)))?;
-
-        mutation_wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        owner.mutate(
+            py,
+            |store| async move { store.delete_bucket_cors(input).await },
+        )?;
 
         Ok(cors::DeleteBucketCorsOutput {})
     }
@@ -800,7 +714,7 @@ impl Store {
         lifecycle_rules: &Bound<'_, PyAny>,
         expected_bucket_owner: Option<&Bound<'_, PyString>>,
     ) -> PyResult<lifecycle::PutBucketLifecycleConfigurationOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
 
         let input = (|| {
             let mut builder = mikrio::PutBucketLifecycleConfigurationInput::builder(
@@ -816,14 +730,9 @@ impl Store {
         })()
         .map_err(|error| before_mutation(py, error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.put_bucket_lifecycle_configuration(input).await })
-            .map_err(|error| before_mutation(py, host_error(&error)))?;
-
-        mutation_wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        owner.mutate(py, |store| async move {
+            store.put_bucket_lifecycle_configuration(input).await
+        })?;
 
         Ok(lifecycle::PutBucketLifecycleConfigurationOutput {})
     }
@@ -835,7 +744,7 @@ impl Store {
         bucket: &Bound<'_, PyString>,
         expected_bucket_owner: Option<&Bound<'_, PyString>>,
     ) -> PyResult<lifecycle::GetBucketLifecycleConfigurationOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
 
         let mut builder =
             mikrio::GetBucketLifecycleConfigurationInput::builder(values::string(bucket)?);
@@ -846,14 +755,9 @@ impl Store {
 
         let input = builder.build().map_err(|error| native_error(py, &error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.get_bucket_lifecycle_configuration(input).await })
-            .map_err(|error| host_error(&error))?;
-
-        let output = wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        let output = owner.call(py, |store| async move {
+            store.get_bucket_lifecycle_configuration(input).await
+        })?;
 
         lifecycle::GetBucketLifecycleConfigurationOutput::new(py, &output)
     }
@@ -865,7 +769,7 @@ impl Store {
         bucket: &Bound<'_, PyString>,
         expected_bucket_owner: Option<&Bound<'_, PyString>>,
     ) -> PyResult<lifecycle::DeleteBucketLifecycleOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
 
         let input = (|| {
             let mut builder = mikrio::DeleteBucketLifecycleInput::builder(values::string(bucket)?);
@@ -878,14 +782,9 @@ impl Store {
         })()
         .map_err(|error| before_mutation(py, error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.delete_bucket_lifecycle(input).await })
-            .map_err(|error| before_mutation(py, host_error(&error)))?;
-
-        mutation_wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        owner.mutate(py, |store| async move {
+            store.delete_bucket_lifecycle(input).await
+        })?;
 
         Ok(lifecycle::DeleteBucketLifecycleOutput {})
     }
@@ -898,7 +797,7 @@ impl Store {
         document: &Bound<'_, PyString>,
         expected_bucket_owner: Option<&Bound<'_, PyString>>,
     ) -> PyResult<access_configuration::PutBucketPolicyOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
 
         let input = (|| {
             let mut builder = mikrio::PutBucketPolicyInput::builder(
@@ -914,14 +813,10 @@ impl Store {
         })()
         .map_err(|error| before_mutation(py, error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.put_bucket_policy(input).await })
-            .map_err(|error| before_mutation(py, host_error(&error)))?;
-
-        mutation_wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        owner.mutate(
+            py,
+            |store| async move { store.put_bucket_policy(input).await },
+        )?;
 
         Ok(access_configuration::PutBucketPolicyOutput {})
     }
@@ -933,7 +828,7 @@ impl Store {
         bucket: &Bound<'_, PyString>,
         expected_bucket_owner: Option<&Bound<'_, PyString>>,
     ) -> PyResult<access_configuration::GetBucketPolicyOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
 
         let mut builder = mikrio::GetBucketPolicyInput::builder(values::string(bucket)?);
 
@@ -943,14 +838,10 @@ impl Store {
 
         let input = builder.build().map_err(|error| native_error(py, &error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.get_bucket_policy(input).await })
-            .map_err(|error| host_error(&error))?;
-
-        let output = wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        let output = owner.call(
+            py,
+            |store| async move { store.get_bucket_policy(input).await },
+        )?;
 
         Ok(access_configuration::GetBucketPolicyOutput {
             document: output.document().into(),
@@ -964,7 +855,7 @@ impl Store {
         bucket: &Bound<'_, PyString>,
         expected_bucket_owner: Option<&Bound<'_, PyString>>,
     ) -> PyResult<access_configuration::DeleteBucketPolicyOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
 
         let input = (|| {
             let mut builder = mikrio::DeleteBucketPolicyInput::builder(values::string(bucket)?);
@@ -977,14 +868,9 @@ impl Store {
         })()
         .map_err(|error| before_mutation(py, error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.delete_bucket_policy(input).await })
-            .map_err(|error| before_mutation(py, host_error(&error)))?;
-
-        mutation_wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        owner.mutate(py, |store| async move {
+            store.delete_bucket_policy(input).await
+        })?;
 
         Ok(access_configuration::DeleteBucketPolicyOutput {})
     }
@@ -996,7 +882,7 @@ impl Store {
         bucket: &Bound<'_, PyString>,
         expected_bucket_owner: Option<&Bound<'_, PyString>>,
     ) -> PyResult<access_configuration::GetBucketPolicyStatusOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
 
         let mut builder = mikrio::GetBucketPolicyStatusInput::builder(values::string(bucket)?);
 
@@ -1006,14 +892,9 @@ impl Store {
 
         let input = builder.build().map_err(|error| native_error(py, &error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.get_bucket_policy_status(input).await })
-            .map_err(|error| host_error(&error))?;
-
-        let output = wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        let output = owner.call(py, |store| async move {
+            store.get_bucket_policy_status(input).await
+        })?;
 
         Ok(access_configuration::GetBucketPolicyStatusOutput {
             is_public: output.is_public(),
@@ -1028,7 +909,7 @@ impl Store {
         configuration: &access_configuration::PublicAccessBlockConfiguration,
         expected_bucket_owner: Option<&Bound<'_, PyString>>,
     ) -> PyResult<access_configuration::PutPublicAccessBlockOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
 
         let input = (|| {
             let mut builder = mikrio::PutPublicAccessBlockInput::builder(
@@ -1044,14 +925,9 @@ impl Store {
         })()
         .map_err(|error| before_mutation(py, error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.put_public_access_block(input).await })
-            .map_err(|error| before_mutation(py, host_error(&error)))?;
-
-        mutation_wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        owner.mutate(py, |store| async move {
+            store.put_public_access_block(input).await
+        })?;
 
         Ok(access_configuration::PutPublicAccessBlockOutput {})
     }
@@ -1063,7 +939,7 @@ impl Store {
         bucket: &Bound<'_, PyString>,
         expected_bucket_owner: Option<&Bound<'_, PyString>>,
     ) -> PyResult<access_configuration::GetPublicAccessBlockOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
 
         let mut builder = mikrio::GetPublicAccessBlockInput::builder(values::string(bucket)?);
 
@@ -1073,14 +949,9 @@ impl Store {
 
         let input = builder.build().map_err(|error| native_error(py, &error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.get_public_access_block(input).await })
-            .map_err(|error| host_error(&error))?;
-
-        let output = wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        let output = owner.call(py, |store| async move {
+            store.get_public_access_block(input).await
+        })?;
 
         access_configuration::GetPublicAccessBlockOutput::new(py, output)
     }
@@ -1092,7 +963,7 @@ impl Store {
         bucket: &Bound<'_, PyString>,
         expected_bucket_owner: Option<&Bound<'_, PyString>>,
     ) -> PyResult<access_configuration::DeletePublicAccessBlockOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
 
         let input = (|| {
             let mut builder =
@@ -1106,14 +977,9 @@ impl Store {
         })()
         .map_err(|error| before_mutation(py, error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.delete_public_access_block(input).await })
-            .map_err(|error| before_mutation(py, host_error(&error)))?;
-
-        mutation_wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        owner.mutate(py, |store| async move {
+            store.delete_public_access_block(input).await
+        })?;
 
         Ok(access_configuration::DeletePublicAccessBlockOutput {})
     }
@@ -1126,7 +992,7 @@ impl Store {
         object_ownership: &Bound<'_, PyString>,
         expected_bucket_owner: Option<&Bound<'_, PyString>>,
     ) -> PyResult<access_configuration::PutBucketOwnershipControlsOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
 
         let input = (|| {
             let ownership = match values::string(object_ownership)?.as_str() {
@@ -1153,14 +1019,9 @@ impl Store {
         })()
         .map_err(|error| before_mutation(py, error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.put_bucket_ownership_controls(input).await })
-            .map_err(|error| before_mutation(py, host_error(&error)))?;
-
-        mutation_wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        owner.mutate(py, |store| async move {
+            store.put_bucket_ownership_controls(input).await
+        })?;
 
         Ok(access_configuration::PutBucketOwnershipControlsOutput {})
     }
@@ -1172,7 +1033,7 @@ impl Store {
         bucket: &Bound<'_, PyString>,
         expected_bucket_owner: Option<&Bound<'_, PyString>>,
     ) -> PyResult<access_configuration::GetBucketOwnershipControlsOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
 
         let mut builder = mikrio::GetBucketOwnershipControlsInput::builder(values::string(bucket)?);
 
@@ -1182,14 +1043,9 @@ impl Store {
 
         let input = builder.build().map_err(|error| native_error(py, &error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.get_bucket_ownership_controls(input).await })
-            .map_err(|error| host_error(&error))?;
-
-        let output = wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        let output = owner.call(py, |store| async move {
+            store.get_bucket_ownership_controls(input).await
+        })?;
 
         Ok(access_configuration::GetBucketOwnershipControlsOutput {
             object_ownership: match output.object_ownership() {
@@ -1205,7 +1061,7 @@ impl Store {
         bucket: &Bound<'_, PyString>,
         expected_bucket_owner: Option<&Bound<'_, PyString>>,
     ) -> PyResult<access_configuration::GetBucketAclOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
 
         let mut builder = mikrio::GetBucketAclInput::builder(values::string(bucket)?);
 
@@ -1215,14 +1071,7 @@ impl Store {
 
         let input = builder.build().map_err(|error| native_error(py, &error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.get_bucket_acl(input).await })
-            .map_err(|error| host_error(&error))?;
-
-        let output = wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        let output = owner.call(py, |store| async move { store.get_bucket_acl(input).await })?;
 
         access_configuration::GetBucketAclOutput::new(py, &output)
     }
@@ -1235,7 +1084,7 @@ impl Store {
         key: &Bound<'_, PyString>,
         expected_bucket_owner: Option<&Bound<'_, PyString>>,
     ) -> PyResult<access_configuration::GetObjectAclOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
 
         let mut builder =
             mikrio::GetObjectAclInput::builder(values::string(bucket)?, values::string(key)?);
@@ -1246,14 +1095,7 @@ impl Store {
 
         let input = builder.build().map_err(|error| native_error(py, &error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.get_object_acl(input).await })
-            .map_err(|error| host_error(&error))?;
-
-        let output = wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        let output = owner.call(py, |store| async move { store.get_object_acl(input).await })?;
 
         access_configuration::GetObjectAclOutput::new(py, &output)
     }
@@ -1266,7 +1108,7 @@ impl Store {
         max_buckets: Option<&Bound<'_, PyAny>>,
         continuation_token: Option<&Bound<'_, PyString>>,
     ) -> PyResult<listing::ListBucketsOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
         let mut builder = mikrio::ListBucketsInput::builder();
 
         if let Some(value) = prefix {
@@ -1291,14 +1133,7 @@ impl Store {
 
         let input = builder.build().map_err(|error| native_error(py, &error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.list_buckets(input).await })
-            .map_err(|error| host_error(&error))?;
-
-        let output = wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        let output = owner.call(py, |store| async move { store.list_buckets(input).await })?;
 
         listing::ListBucketsOutput::new(py, &output)
     }
@@ -1315,7 +1150,7 @@ impl Store {
         continuation_token: Option<&Bound<'_, PyString>>,
         start_after: Option<&Bound<'_, PyString>>,
     ) -> PyResult<listing::ListObjectsV2Output> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
         let mut builder = mikrio::ListObjectsV2Input::builder(values::string(bucket)?);
 
         if let Some(value) = expected_bucket_owner {
@@ -1352,14 +1187,10 @@ impl Store {
 
         let input = builder.build().map_err(|error| native_error(py, &error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.list_objects_v2(input).await })
-            .map_err(|error| host_error(&error))?;
-
-        let output = wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        let output = owner.call(
+            py,
+            |store| async move { store.list_objects_v2(input).await },
+        )?;
 
         listing::ListObjectsV2Output::new(py, &output)
     }
@@ -1370,7 +1201,7 @@ impl Store {
         py: Python<'_>,
         bucket: &Bound<'_, PyString>,
     ) -> PyResult<outputs::CreateBucketOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
 
         let input = mikrio::CreateBucketInput::builder(
             values::string(bucket).map_err(|error| before_mutation(py, error))?,
@@ -1378,14 +1209,7 @@ impl Store {
         .build()
         .map_err(|error| mutation_error(py, &error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.create_bucket(input).await })
-            .map_err(|error| before_mutation(py, host_error(&error)))?;
-
-        mutation_wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        owner.mutate(py, |store| async move { store.create_bucket(input).await })?;
 
         Ok(outputs::CreateBucketOutput {})
     }
@@ -1397,7 +1221,7 @@ impl Store {
         bucket: &Bound<'_, PyString>,
         expected_bucket_owner: Option<&Bound<'_, PyString>>,
     ) -> PyResult<outputs::HeadBucketOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
         let mut builder = mikrio::HeadBucketInput::builder(values::string(bucket)?);
 
         if let Some(account) = expected_bucket_owner {
@@ -1406,14 +1230,7 @@ impl Store {
 
         let input = builder.build().map_err(|error| native_error(py, &error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.head_bucket(input).await })
-            .map_err(|error| host_error(&error))?;
-
-        let output = wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        let output = owner.call(py, |store| async move { store.head_bucket(input).await })?;
 
         Ok(outputs::HeadBucketOutput {
             bucket_region: output.bucket_region().to_owned(),
@@ -1427,7 +1244,7 @@ impl Store {
         bucket: &Bound<'_, PyString>,
         expected_bucket_owner: Option<&Bound<'_, PyString>>,
     ) -> PyResult<outputs::GetBucketLocationOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
         let mut builder = mikrio::GetBucketLocationInput::builder(values::string(bucket)?);
 
         if let Some(account) = expected_bucket_owner {
@@ -1436,14 +1253,10 @@ impl Store {
 
         let input = builder.build().map_err(|error| native_error(py, &error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.get_bucket_location(input).await })
-            .map_err(|error| host_error(&error))?;
-
-        let output = wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        let output = owner.call(
+            py,
+            |store| async move { store.get_bucket_location(input).await },
+        )?;
 
         Ok(outputs::GetBucketLocationOutput {
             location_constraint: output.location_constraint().map(str::to_owned),
@@ -1457,7 +1270,7 @@ impl Store {
         bucket: &Bound<'_, PyString>,
         expected_bucket_owner: Option<&Bound<'_, PyString>>,
     ) -> PyResult<outputs::DeleteBucketOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
 
         let mut builder = mikrio::DeleteBucketInput::builder(
             values::string(bucket).map_err(|error| before_mutation(py, error))?,
@@ -1473,14 +1286,7 @@ impl Store {
             .build()
             .map_err(|error| mutation_error(py, &error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.delete_bucket(input).await })
-            .map_err(|error| before_mutation(py, host_error(&error)))?;
-
-        mutation_wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        owner.mutate(py, |store| async move { store.delete_bucket(input).await })?;
 
         Ok(outputs::DeleteBucketOutput {})
     }
@@ -1516,7 +1322,7 @@ impl Store {
         if_match: Option<&Bound<'_, PyString>>,
         if_none_match: Option<&Bound<'_, PyString>>,
     ) -> PyResult<multipart::CopyObjectOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
 
         let input = (|| {
             let mut builder = mikrio::CopyObjectInput::builder(
@@ -1605,14 +1411,7 @@ impl Store {
         })()
         .map_err(|error| before_mutation(py, error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.copy_object(input).await })
-            .map_err(|error| before_mutation(py, host_error(&error)))?;
-
-        let output = mutation_wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        let output = owner.mutate(py, |store| async move { store.copy_object(input).await })?;
 
         multipart::CopyObjectOutput::new(py, &output)
     }
@@ -1635,7 +1434,7 @@ impl Store {
         checksum_algorithm: Option<&Bound<'_, PyString>>,
         checksum_type: Option<&Bound<'_, PyString>>,
     ) -> PyResult<multipart::CreateMultipartUploadOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
 
         let input = (|| {
             let mut builder = mikrio::CreateMultipartUploadInput::builder(
@@ -1691,14 +1490,9 @@ impl Store {
         })()
         .map_err(|error| before_mutation(py, error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.create_multipart_upload(input).await })
-            .map_err(|error| before_mutation(py, host_error(&error)))?;
-
-        let output = mutation_wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        let output = owner.mutate(py, |store| async move {
+            store.create_multipart_upload(input).await
+        })?;
 
         Ok(multipart::CreateMultipartUploadOutput::new(&output))
     }
@@ -1722,7 +1516,7 @@ impl Store {
         checksum_sha256: Option<&Bound<'_, PyString>>,
         checksum_crc64_nvme: Option<&Bound<'_, PyString>>,
     ) -> PyResult<multipart::UploadPartOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
         let (upload, source) = mikrio_embed::upload::Upload::channel();
 
         let input = (|| {
@@ -1798,7 +1592,7 @@ impl Store {
         copy_source_if_unmodified_since: Option<&Bound<'_, PyAny>>,
         copy_source_range: Option<&Bound<'_, PyString>>,
     ) -> PyResult<multipart::UploadPartCopyOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
 
         let input = (|| {
             let mut builder = mikrio::UploadPartCopyInput::builder(
@@ -1841,14 +1635,10 @@ impl Store {
         })()
         .map_err(|error| before_mutation(py, error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.upload_part_copy(input).await })
-            .map_err(|error| before_mutation(py, host_error(&error)))?;
-
-        let output = mutation_wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        let output = owner.mutate(
+            py,
+            |store| async move { store.upload_part_copy(input).await },
+        )?;
 
         multipart::UploadPartCopyOutput::new(py, &output)
     }
@@ -1872,7 +1662,7 @@ impl Store {
         checksum_sha256: Option<&Bound<'_, PyString>>,
         checksum_crc64_nvme: Option<&Bound<'_, PyString>>,
     ) -> PyResult<multipart::CompleteMultipartUploadOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
 
         let input = (|| {
             let mut builder = mikrio::CompleteMultipartUploadInput::builder(
@@ -1926,14 +1716,9 @@ impl Store {
         })()
         .map_err(|error| before_mutation(py, error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.complete_multipart_upload(input).await })
-            .map_err(|error| before_mutation(py, host_error(&error)))?;
-
-        let output = mutation_wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        let output = owner.mutate(py, |store| async move {
+            store.complete_multipart_upload(input).await
+        })?;
 
         Ok(multipart::CompleteMultipartUploadOutput::new(&output))
     }
@@ -1947,7 +1732,7 @@ impl Store {
         upload_id: &Bound<'_, PyString>,
         expected_bucket_owner: Option<&Bound<'_, PyString>>,
     ) -> PyResult<multipart::AbortMultipartUploadOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
 
         let input = (|| {
             let mut builder = mikrio::AbortMultipartUploadInput::builder(
@@ -1964,14 +1749,9 @@ impl Store {
         })()
         .map_err(|error| before_mutation(py, error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.abort_multipart_upload(input).await })
-            .map_err(|error| before_mutation(py, host_error(&error)))?;
-
-        let output = mutation_wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        let output = owner.mutate(py, |store| async move {
+            store.abort_multipart_upload(input).await
+        })?;
 
         Ok(multipart::AbortMultipartUploadOutput::new(output))
     }
@@ -1987,7 +1767,7 @@ impl Store {
         part_number_marker: Option<&Bound<'_, PyAny>>,
         max_parts: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<multipart::ListPartsOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
 
         let mut builder = mikrio::ListPartsInput::builder(
             values::string(bucket)?,
@@ -2009,14 +1789,7 @@ impl Store {
 
         let input = builder.build().map_err(|error| native_error(py, &error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.list_parts(input).await })
-            .map_err(|error| host_error(&error))?;
-
-        let output = wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        let output = owner.call(py, |store| async move { store.list_parts(input).await })?;
 
         multipart::ListPartsOutput::new(py, &output)
     }
@@ -2033,7 +1806,7 @@ impl Store {
         upload_id_marker: Option<&Bound<'_, PyString>>,
         max_uploads: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<multipart::ListMultipartUploadsOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
 
         let mut builder = mikrio::ListMultipartUploadsInput::builder(values::string(bucket)?);
 
@@ -2063,14 +1836,9 @@ impl Store {
 
         let input = builder.build().map_err(|error| native_error(py, &error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.list_multipart_uploads(input).await })
-            .map_err(|error| host_error(&error))?;
-
-        let output = wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        let output = owner.call(py, |store| async move {
+            store.list_multipart_uploads(input).await
+        })?;
 
         multipart::ListMultipartUploadsOutput::new(py, &output)
     }
@@ -2102,7 +1870,7 @@ impl Store {
         if_match: Option<&Bound<'_, PyString>>,
         if_none_match: Option<&Bound<'_, PyString>>,
     ) -> PyResult<outputs::PutObjectOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
         let (upload, source) = mikrio_embed::upload::Upload::channel();
 
         let input = (|| {
@@ -2196,203 +1964,103 @@ impl Store {
     }
 
     #[pyo3(signature = (*, bucket, key, expected_bucket_owner=None, checksum_mode=None, range=None, part_number=None, if_match=None, if_none_match=None, if_modified_since=None, if_unmodified_since=None, response_content_type=None, response_content_encoding=None, response_content_disposition=None, response_content_language=None, response_cache_control=None, response_expires=None))]
-    fn get_object(
+    fn get_object<'py>(
         &self,
-        py: Python<'_>,
-        bucket: &Bound<'_, PyString>,
-        key: &Bound<'_, PyString>,
-        expected_bucket_owner: Option<&Bound<'_, PyString>>,
-        checksum_mode: Option<&Bound<'_, PyString>>,
-        range: Option<&Bound<'_, PyString>>,
-        part_number: Option<&Bound<'_, PyAny>>,
-        if_match: Option<&Bound<'_, PyString>>,
-        if_none_match: Option<&Bound<'_, PyString>>,
-        if_modified_since: Option<&Bound<'_, PyAny>>,
-        if_unmodified_since: Option<&Bound<'_, PyAny>>,
-        response_content_type: Option<&Bound<'_, PyString>>,
-        response_content_encoding: Option<&Bound<'_, PyString>>,
-        response_content_disposition: Option<&Bound<'_, PyString>>,
-        response_content_language: Option<&Bound<'_, PyString>>,
-        response_cache_control: Option<&Bound<'_, PyString>>,
-        response_expires: Option<&Bound<'_, PyAny>>,
+        py: Python<'py>,
+        bucket: &Bound<'py, PyString>,
+        key: &Bound<'py, PyString>,
+        expected_bucket_owner: Option<&Bound<'py, PyString>>,
+        checksum_mode: Option<&Bound<'py, PyString>>,
+        range: Option<&Bound<'py, PyString>>,
+        part_number: Option<&Bound<'py, PyAny>>,
+        if_match: Option<&Bound<'py, PyString>>,
+        if_none_match: Option<&Bound<'py, PyString>>,
+        if_modified_since: Option<&Bound<'py, PyAny>>,
+        if_unmodified_since: Option<&Bound<'py, PyAny>>,
+        response_content_type: Option<&Bound<'py, PyString>>,
+        response_content_encoding: Option<&Bound<'py, PyString>>,
+        response_content_disposition: Option<&Bound<'py, PyString>>,
+        response_content_language: Option<&Bound<'py, PyString>>,
+        response_cache_control: Option<&Bound<'py, PyString>>,
+        response_expires: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<outputs::GetObjectOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
 
-        let mut builder =
-            mikrio::GetObjectInput::builder(values::string(bucket)?, values::string(key)?);
-
-        if let Some(value) = expected_bucket_owner {
-            builder = builder.expected_bucket_owner(values::string(value)?);
+        let input = values::ReadInput {
+            bucket,
+            key,
+            expected_bucket_owner,
+            checksum_mode,
+            range,
+            part_number,
+            if_match,
+            if_none_match,
+            if_modified_since,
+            if_unmodified_since,
+            response_content_type,
+            response_content_encoding,
+            response_content_disposition,
+            response_content_language,
+            response_cache_control,
+            response_expires,
         }
+        .try_into_input()?;
 
-        if let Some(value) = checksum_mode {
-            builder = builder.checksum_mode(values::checksum_mode(value)?);
-        }
-
-        if let Some(value) = range {
-            builder = builder.range(values::string(value)?);
-        }
-
-        if let Some(value) = part_number {
-            builder = builder.part_number(multipart::count(value)?);
-        }
-
-        if let Some(value) = response_content_type {
-            builder = builder.response_content_type(values::string(value)?);
-        }
-
-        if let Some(value) = response_content_encoding {
-            builder = builder.response_content_encoding(values::string(value)?);
-        }
-
-        if let Some(value) = response_content_disposition {
-            builder = builder.response_content_disposition(values::string(value)?);
-        }
-
-        if let Some(value) = response_content_language {
-            builder = builder.response_content_language(values::string(value)?);
-        }
-
-        if let Some(value) = response_cache_control {
-            builder = builder.response_cache_control(values::string(value)?);
-        }
-
-        if let Some(value) = response_expires {
-            builder = builder.response_expires(values::timestamp(value)?);
-        }
-
-        if let Some(value) = if_match {
-            builder = builder.if_match(values::string(value)?);
-        }
-
-        if let Some(value) = if_none_match {
-            builder = builder.if_none_match(values::string(value)?);
-        }
-
-        if let Some(value) = if_modified_since {
-            builder = builder.if_modified_since(values::timestamp(value)?);
-        }
-
-        if let Some(value) = if_unmodified_since {
-            builder = builder.if_unmodified_since(values::timestamp(value)?);
-        }
-
-        let input = builder.build().map_err(|error| native_error(py, &error))?;
-
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move {
-                let output = store.get_object(input).await?;
-                let fields = outputs::ReadDetails::from(&output);
-                let length = output.content_length();
-                let body = mikrio_embed::body::Body::new(output.into_body(), length);
-
-                Ok::<_, mikrio::StorageError>((fields, body))
-            })
-            .map_err(|error| host_error(&error))?;
-
-        let (fields, body) = wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        let (fields, body) = owner.call(py, |store| async move {
+            store.get_object(input).await.map(split_get)
+        })?;
 
         let body = Py::new(py, body::ObjectBody::new(body, Arc::clone(&owner.runtime)))?;
         outputs::GetObjectOutput::new(py, &fields, body)
     }
 
     #[pyo3(signature = (*, bucket, key, expected_bucket_owner=None, checksum_mode=None, range=None, part_number=None, if_match=None, if_none_match=None, if_modified_since=None, if_unmodified_since=None, response_content_type=None, response_content_encoding=None, response_content_disposition=None, response_content_language=None, response_cache_control=None, response_expires=None))]
-    fn head_object(
+    fn head_object<'py>(
         &self,
-        py: Python<'_>,
-        bucket: &Bound<'_, PyString>,
-        key: &Bound<'_, PyString>,
-        expected_bucket_owner: Option<&Bound<'_, PyString>>,
-        checksum_mode: Option<&Bound<'_, PyString>>,
-        range: Option<&Bound<'_, PyString>>,
-        part_number: Option<&Bound<'_, PyAny>>,
-        if_match: Option<&Bound<'_, PyString>>,
-        if_none_match: Option<&Bound<'_, PyString>>,
-        if_modified_since: Option<&Bound<'_, PyAny>>,
-        if_unmodified_since: Option<&Bound<'_, PyAny>>,
-        response_content_type: Option<&Bound<'_, PyString>>,
-        response_content_encoding: Option<&Bound<'_, PyString>>,
-        response_content_disposition: Option<&Bound<'_, PyString>>,
-        response_content_language: Option<&Bound<'_, PyString>>,
-        response_cache_control: Option<&Bound<'_, PyString>>,
-        response_expires: Option<&Bound<'_, PyAny>>,
+        py: Python<'py>,
+        bucket: &Bound<'py, PyString>,
+        key: &Bound<'py, PyString>,
+        expected_bucket_owner: Option<&Bound<'py, PyString>>,
+        checksum_mode: Option<&Bound<'py, PyString>>,
+        range: Option<&Bound<'py, PyString>>,
+        part_number: Option<&Bound<'py, PyAny>>,
+        if_match: Option<&Bound<'py, PyString>>,
+        if_none_match: Option<&Bound<'py, PyString>>,
+        if_modified_since: Option<&Bound<'py, PyAny>>,
+        if_unmodified_since: Option<&Bound<'py, PyAny>>,
+        response_content_type: Option<&Bound<'py, PyString>>,
+        response_content_encoding: Option<&Bound<'py, PyString>>,
+        response_content_disposition: Option<&Bound<'py, PyString>>,
+        response_content_language: Option<&Bound<'py, PyString>>,
+        response_cache_control: Option<&Bound<'py, PyString>>,
+        response_expires: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<outputs::HeadObjectOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
 
-        let mut builder =
-            mikrio::HeadObjectInput::builder(values::string(bucket)?, values::string(key)?);
-
-        if let Some(value) = expected_bucket_owner {
-            builder = builder.expected_bucket_owner(values::string(value)?);
+        let input = values::ReadInput {
+            bucket,
+            key,
+            expected_bucket_owner,
+            checksum_mode,
+            range,
+            part_number,
+            if_match,
+            if_none_match,
+            if_modified_since,
+            if_unmodified_since,
+            response_content_type,
+            response_content_encoding,
+            response_content_disposition,
+            response_content_language,
+            response_cache_control,
+            response_expires,
         }
+        .try_into_input()?;
 
-        if let Some(value) = checksum_mode {
-            builder = builder.checksum_mode(values::checksum_mode(value)?);
-        }
+        let input = mikrio::embedding::into_head_input(input);
+        let output = owner.call(py, |store| async move { store.head_object(input).await })?;
 
-        if let Some(value) = range {
-            builder = builder.range(values::string(value)?);
-        }
-
-        if let Some(value) = part_number {
-            builder = builder.part_number(multipart::count(value)?);
-        }
-
-        if let Some(value) = response_content_type {
-            builder = builder.response_content_type(values::string(value)?);
-        }
-
-        if let Some(value) = response_content_encoding {
-            builder = builder.response_content_encoding(values::string(value)?);
-        }
-
-        if let Some(value) = response_content_disposition {
-            builder = builder.response_content_disposition(values::string(value)?);
-        }
-
-        if let Some(value) = response_content_language {
-            builder = builder.response_content_language(values::string(value)?);
-        }
-
-        if let Some(value) = response_cache_control {
-            builder = builder.response_cache_control(values::string(value)?);
-        }
-
-        if let Some(value) = response_expires {
-            builder = builder.response_expires(values::timestamp(value)?);
-        }
-
-        if let Some(value) = if_match {
-            builder = builder.if_match(values::string(value)?);
-        }
-
-        if let Some(value) = if_none_match {
-            builder = builder.if_none_match(values::string(value)?);
-        }
-
-        if let Some(value) = if_modified_since {
-            builder = builder.if_modified_since(values::timestamp(value)?);
-        }
-
-        if let Some(value) = if_unmodified_since {
-            builder = builder.if_unmodified_since(values::timestamp(value)?);
-        }
-
-        let input = builder.build().map_err(|error| native_error(py, &error))?;
-
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.head_object(input).await })
-            .map_err(|error| host_error(&error))?;
-
-        let output = wait(py, pending)?.map_err(|error| native_error(py, &error))?;
-
-        outputs::HeadObjectOutput::new(py, &outputs::ReadDetails::from(&output))
+        outputs::HeadObjectOutput::new(py, &output)
     }
 
     #[pyo3(signature = (*, bucket, objects, expected_bucket_owner=None, quiet=None))]
@@ -2404,7 +2072,7 @@ impl Store {
         expected_bucket_owner: Option<&Bound<'_, PyString>>,
         quiet: Option<&Bound<'_, PyBool>>,
     ) -> PyResult<deletion::DeleteObjectsOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
 
         let input = (|| {
             let mut entries = Vec::new();
@@ -2437,14 +2105,7 @@ impl Store {
         })()
         .map_err(|error| before_mutation(py, error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.delete_objects(input).await })
-            .map_err(|error| before_mutation(py, host_error(&error)))?;
-
-        let output = mutation_wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        let output = owner.mutate(py, |store| async move { store.delete_objects(input).await })?;
 
         deletion::DeleteObjectsOutput::new(py, &output)
     }
@@ -2458,7 +2119,7 @@ impl Store {
         expected_bucket_owner: Option<&Bound<'_, PyString>>,
         if_match: Option<&Bound<'_, PyString>>,
     ) -> PyResult<outputs::DeleteObjectOutput> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
 
         let input = (|| {
             let mut builder =
@@ -2476,14 +2137,7 @@ impl Store {
         })()
         .map_err(|error| before_mutation(py, error))?;
 
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.delete_object(input).await })
-            .map_err(|error| before_mutation(py, host_error(&error)))?;
-
-        mutation_wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+        owner.mutate(py, |store| async move { store.delete_object(input).await })?;
 
         Ok(outputs::DeleteObjectOutput {})
     }
@@ -2532,25 +2186,6 @@ fn chain_cleanup_error(py: Python<'_>, primary: &PyErr, cleanup: PyErr) {
     // a cleanup-time signal may itself have acquired the primary as its context.
     cleanup.set_context(py, previous);
     primary.set_context(py, Some(cleanup));
-}
-
-fn wait_close(py: Python<'_>, pending: &mikrio_embed::CloseWait) -> PyResult<()> {
-    loop {
-        py.check_signals()?;
-
-        let Some(outcome) = py
-            .detach(|| pending.wait(Duration::from_millis(50)))
-            .map_err(|error| host_error(&error))?
-        else {
-            continue;
-        };
-
-        return match outcome.as_ref() {
-            Ok(Ok(())) => Ok(()),
-            Ok(Err(error)) => Err(native_error(py, error)),
-            Err(error) => Err(host_error(error)),
-        };
-    }
 }
 
 fn native_error(py: Python<'_>, cause: &mikrio::StorageError) -> PyErr {
@@ -2615,10 +2250,6 @@ fn before_mutation(py: Python<'_>, error: PyErr) -> PyErr {
     error
 }
 
-fn mutation_wait<T: Send>(py: Python<'_>, pending: Pending<T>) -> PyResult<T> {
-    wait(py, pending).map_err(|error| uncertain_mutation(py, error))
-}
-
 fn uncertain_mutation(py: Python<'_>, error: PyErr) -> PyErr {
     if error.is_instance_of::<StorageError>(py)
         && let Err(error) = error.value(py).setattr("mutation_outcome", "Unknown")
@@ -2627,40 +2258,6 @@ fn uncertain_mutation(py: Python<'_>, error: PyErr) -> PyErr {
     }
 
     error
-}
-
-fn wait_transfer<F>(py: Python<'_>, runtime: &HostRuntime, future: F) -> PyResult<F::Output>
-where
-    F: Future + Send,
-    F::Output: Send,
-{
-    let mut future = std::pin::pin!(future);
-
-    loop {
-        check_process().map_err(|error| host_error(&error))?;
-        py.check_signals()?;
-
-        if let Some(value) = py
-            .detach(|| runtime.wait_transfer(future.as_mut(), Duration::from_millis(50)))
-            .map_err(|error| host_error(&error))?
-        {
-            return Ok(value);
-        }
-    }
-}
-
-fn wait<T: Send>(py: Python<'_>, mut pending: Pending<T>) -> PyResult<T> {
-    loop {
-        check_process().map_err(|error| host_error(&error))?;
-        py.check_signals()?;
-
-        if let Some(value) = py
-            .detach(|| pending.wait(Duration::from_millis(50)))
-            .map_err(|error| host_error(&error))?
-        {
-            return Ok(value);
-        }
-    }
 }
 
 fn storage_error(py: Python<'_>, code: &str, message: &str) -> PyErr {

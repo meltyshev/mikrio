@@ -1,8 +1,30 @@
 //! Owned bucket operation values with shared name and owner validation.
 
+use mikrio_core::access::BucketAccessRequest;
 use mikrio_core::object::BucketName;
 
 use crate::{StorageError, Store};
+
+pub(crate) fn validate_owner(expected_owner: Option<&str>) -> Result<(), StorageError> {
+    if let Some(account) = expected_owner {
+        mikrio_core::access::validate_account_id(account).map_err(StorageError::from_identity)?;
+    }
+
+    Ok(())
+}
+
+pub(crate) fn access_request(
+    bucket: &str,
+    expected_owner: Option<String>,
+) -> Result<BucketAccessRequest, StorageError> {
+    let bucket = BucketName::parse(bucket).map_err(StorageError::from_object)?;
+    validate_owner(expected_owner.as_deref())?;
+
+    Ok(BucketAccessRequest {
+        bucket,
+        expected_owner,
+    })
+}
 
 /// Validated values for creating a bucket. Construction performs no I/O.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,11 +119,7 @@ impl HeadBucketInputBuilder {
     /// for a malformed owner assertion.
     pub fn build(self) -> Result<HeadBucketInput, StorageError> {
         let bucket = BucketName::parse(&self.bucket).map_err(StorageError::from_object)?;
-
-        if let Some(account) = &self.expected_bucket_owner {
-            mikrio_core::access::validate_account_id(account)
-                .map_err(StorageError::from_identity)?;
-        }
+        validate_owner(self.expected_bucket_owner.as_deref())?;
 
         Ok(HeadBucketInput {
             bucket,
@@ -163,11 +181,7 @@ impl DeleteBucketInputBuilder {
     /// for a malformed owner assertion.
     pub fn build(self) -> Result<DeleteBucketInput, StorageError> {
         let bucket = BucketName::parse(&self.bucket).map_err(StorageError::from_object)?;
-
-        if let Some(account) = &self.expected_bucket_owner {
-            mikrio_core::access::validate_account_id(account)
-                .map_err(StorageError::from_identity)?;
-        }
+        validate_owner(self.expected_bucket_owner.as_deref())?;
 
         Ok(DeleteBucketInput {
             bucket,
@@ -228,11 +242,7 @@ impl GetBucketLocationInputBuilder {
     /// for a malformed owner assertion.
     pub fn build(self) -> Result<GetBucketLocationInput, StorageError> {
         let bucket = BucketName::parse(&self.bucket).map_err(StorageError::from_object)?;
-
-        if let Some(account) = &self.expected_bucket_owner {
-            mikrio_core::access::validate_account_id(account)
-                .map_err(StorageError::from_identity)?;
-        }
+        validate_owner(self.expected_bucket_owner.as_deref())?;
 
         Ok(GetBucketLocationInput {
             bucket,

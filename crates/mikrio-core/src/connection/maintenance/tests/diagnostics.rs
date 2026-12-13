@@ -2,59 +2,6 @@
 
 use super::*;
 use crate::GuardManager;
-use crate::connection::Connection;
-use crate::integrity::{PutIntegrity, PutIntegrityInput};
-use crate::object::{
-    BucketName, ObjectKey, PutRequest, ReadConditions, ReadConditionsInput, ReadRequest,
-    Representation, UserMetadata, WriteConditions,
-};
-use crate::test_directory::TestDirectory;
-use std::io;
-use std::sync::atomic::Ordering;
-
-type TestResult = Result<(), Box<dyn std::error::Error>>;
-
-fn runtime() -> io::Result<tokio::runtime::Runtime> {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-}
-
-fn put() -> PutRequest {
-    PutRequest {
-        bucket: BucketName::parse("attachments").unwrap(),
-        key: ObjectKey::parse("selected").unwrap(),
-        expected_owner: None,
-        content_length: None,
-        representation: Representation::default(),
-        metadata: UserMetadata::default(),
-        tags: None,
-        integrity: PutIntegrity::new(PutIntegrityInput::default()).unwrap(),
-        conditions: WriteConditions::new(None, None).unwrap(),
-    }
-}
-
-fn read() -> ReadRequest {
-    ReadRequest {
-        bucket: BucketName::parse("attachments").unwrap(),
-        key: ObjectKey::parse("selected").unwrap(),
-        expected_owner: None,
-        conditions: ReadConditions::new(ReadConditionsInput::default()).unwrap(),
-        range: None,
-        part_number: None,
-        response: Representation::default(),
-    }
-}
-
-fn pause(connection: &Connection, value: bool) {
-    connection
-        .owner
-        .state
-        .context
-        .test_hooks
-        .pause_maintenance
-        .store(value, Ordering::SeqCst);
-}
 
 #[test]
 fn context_without_store_identity_emits_no_fabricated_diagnostic_and_preserves_bytes() -> TestResult
@@ -64,7 +11,7 @@ fn context_without_store_identity_emits_no_fabricated_diagnostic_and_preserves_b
     runtime()?.block_on(async {
         let path = directory.path().join("store");
         let connection = Connection::open(path.clone(), None).await?;
-        pause(&connection, true);
+        connection.pause_maintenance();
 
         connection
             .create_bucket(BucketName::parse("attachments")?)
@@ -133,7 +80,7 @@ fn context_without_store_identity_emits_no_fabricated_diagnostic_and_preserves_b
 
         // The same error is observable once an ordinary open assigns the real ID.
         let reopened = Connection::open(path, None).await?;
-        pause(&reopened, true);
+        reopened.pause_maintenance();
         let context = &reopened.owner.state.context;
         let receiver = context.diagnostics.receiver();
         record(context, &error);
@@ -164,7 +111,7 @@ fn scheduler_reports_corrupt_retirement_without_erasing_a_live_object() -> TestR
     runtime()?.block_on(async {
         let path = directory.path().join("store");
         let connection = Connection::open(path.clone(), None).await?;
-        pause(&connection, true);
+        connection.pause_maintenance();
 
         connection
             .create_bucket(BucketName::parse("attachments")?)
@@ -194,23 +141,7 @@ fn scheduler_reports_corrupt_retirement_without_erasing_a_live_object() -> TestR
             1
         );
 
-        pause(&connection, false);
-        connection.owner.state.context.wake_maintenance.notify_one();
-
-        let diagnostic = tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                if let Some((diagnostic, _)) = receiver.take()
-                    && diagnostic.failure() == Some("corruption")
-                {
-                    return diagnostic;
-                }
-
-                tokio::time::sleep(Duration::from_millis(2)).await;
-            }
-        })
-        .await?;
-
-        pause(&connection, true);
+        let diagnostic = run_until_failure(&connection, &receiver, "corruption").await?;
         assert_eq!(diagnostic.work(), Work::Cleanup);
 
         assert_eq!(

@@ -7,6 +7,7 @@ use std::ptr;
 use std::sync::Arc;
 
 use mikrio::{MutationOutcome, Timestamp};
+use mikrio_embed::body::split_get;
 use mikrio_embed::{CloseGate, HostRuntime, ProcessBound};
 
 use crate::error::Error;
@@ -701,7 +702,7 @@ mod object_attributes;
 mod object_tagging;
 
 #[cfg(test)]
-mod input_tests;
+mod tests;
 
 release!(mikrio_v1_store_release, StoreHandle);
 release!(mikrio_v1_info_release, Info);
@@ -1003,8 +1004,7 @@ pub(crate) unsafe extern "C" fn mikrio_v1_store_begin_put_object(
 
             let (upload, source) = mikrio_embed::upload::Upload::channel();
 
-            let input = put_input(&input, source)
-                .map_err(|error| error.mutation(MutationOutcome::NotCommitted))?;
+            let input = put_input(&input, source)?;
 
             let writer = Writer::begin(owner, upload, input)?;
             *result = Box::into_raw(Box::new(WriterHandle(ProcessBound::new(writer))));
@@ -1083,68 +1083,68 @@ pub(crate) unsafe extern "C" fn mikrio_v1_writer_abort(
     }
 }
 
-// The two facade builders deliberately stay distinct operation types. This
-// macro only translates their identical implemented input field projections.
-macro_rules! read_input {
-    ($input:ident, $kind:ident) => {{
-        let mut builder = mikrio::$kind::builder($input.bucket.text()?, $input.key.text()?);
+unsafe fn read_input(input: &ReadInput) -> Result<mikrio::GetObjectInput, Error> {
+    // SAFETY: the caller keeps each declared span readable and immutable for
+    // this call. The builder copies every borrowed string into owned storage.
+    unsafe {
+        let mut builder = mikrio::GetObjectInput::builder(input.bucket.text()?, input.key.text()?);
 
-        if let Some(value) = $input.expected_bucket_owner.optional_text()? {
+        if let Some(value) = input.expected_bucket_owner.optional_text()? {
             builder = builder.expected_bucket_owner(value);
         }
 
-        if let Some(value) = $input.range.optional_text()? {
+        if let Some(value) = input.range.optional_text()? {
             builder = builder.range(value);
         }
 
-        if let Some(value) = $input.part_number.get()? {
+        if let Some(value) = input.part_number.get()? {
             builder = builder.part_number(
                 u32::try_from(value)
                     .map_err(|_| Error::invalid("part number exceeds the supported range"))?,
             );
         }
 
-        if let Some(value) = $input.response_content_type.optional_text()? {
+        if let Some(value) = input.response_content_type.optional_text()? {
             builder = builder.response_content_type(value);
         }
 
-        if let Some(value) = $input.response_content_encoding.optional_text()? {
+        if let Some(value) = input.response_content_encoding.optional_text()? {
             builder = builder.response_content_encoding(value);
         }
 
-        if let Some(value) = $input.response_content_disposition.optional_text()? {
+        if let Some(value) = input.response_content_disposition.optional_text()? {
             builder = builder.response_content_disposition(value);
         }
 
-        if let Some(value) = $input.response_content_language.optional_text()? {
+        if let Some(value) = input.response_content_language.optional_text()? {
             builder = builder.response_content_language(value);
         }
 
-        if let Some(value) = $input.response_cache_control.optional_text()? {
+        if let Some(value) = input.response_cache_control.optional_text()? {
             builder = builder.response_cache_control(value);
         }
 
-        if let Some(value) = $input.response_expires.timestamp()? {
+        if let Some(value) = input.response_expires.timestamp()? {
             builder = builder.response_expires(value);
         }
 
-        if let Some(value) = $input.if_match.optional_text()? {
+        if let Some(value) = input.if_match.optional_text()? {
             builder = builder.if_match(value);
         }
 
-        if let Some(value) = $input.if_none_match.optional_text()? {
+        if let Some(value) = input.if_none_match.optional_text()? {
             builder = builder.if_none_match(value);
         }
 
-        if let Some(value) = $input.if_modified_since.timestamp()? {
+        if let Some(value) = input.if_modified_since.timestamp()? {
             builder = builder.if_modified_since(value);
         }
 
-        if let Some(value) = $input.if_unmodified_since.timestamp()? {
+        if let Some(value) = input.if_unmodified_since.timestamp()? {
             builder = builder.if_unmodified_since(value);
         }
 
-        if let Some(value) = $input.checksum_mode.optional_text()? {
+        if let Some(value) = input.checksum_mode.optional_text()? {
             if value != "ENABLED" {
                 return Err(Error::invalid("unsupported checksum mode"));
             }
@@ -1152,8 +1152,8 @@ macro_rules! read_input {
             builder = builder.checksum_mode(mikrio::ChecksumMode::Enabled);
         }
 
-        builder.build()?
-    }};
+        builder.build().map_err(Error::from)
+    }
 }
 
 /// # Safety
@@ -1174,15 +1174,9 @@ pub(crate) unsafe extern "C" fn mikrio_v1_store_head_object(
             let owner = required(store)?.0.get()?;
             let input = sized(input)?;
 
-            let input = read_input!(input, HeadObjectInput);
+            let input = mikrio::embedding::into_head_input(read_input(&input)?);
 
-            let store = owner.store.clone();
-
-            let facts = handles::wait(
-                owner
-                    .runtime
-                    .submit(async move { store.head_object(input).await })?,
-            )??;
+            let facts = owner.call(|store| async move { store.head_object(input).await })?;
 
             *result = Box::into_raw(Box::new(ReadOutput::new(facts)));
             Ok(())
@@ -1212,16 +1206,10 @@ pub(crate) unsafe extern "C" fn mikrio_v1_store_get_object(
             let owner = required(store)?.0.get()?;
             let input = sized(input)?;
 
-            let input = read_input!(input, GetObjectInput);
+            let input = read_input(&input)?;
 
-            let store = owner.store.clone();
-
-            let (facts, cursor) = handles::wait(owner.runtime.submit(async move {
-                let output = store.get_object(input).await?;
-                let (facts, body) = mikrio::embedding::split_get(output);
-                let body = mikrio_embed::body::Body::new(body, facts.content_length());
-                Ok::<_, mikrio::StorageError>((facts, body))
-            })?)??;
+            let (facts, cursor) =
+                owner.call(|store| async move { store.get_object(input).await.map(split_get) })?;
 
             let facts = Box::new(ReadOutput::new(facts));
 
@@ -1264,18 +1252,9 @@ pub(crate) unsafe extern "C" fn mikrio_v1_store_delete_object(
                 builder = builder.if_match(value);
             }
 
-            let input = builder
-                .build()
-                .map_err(|error| Error::from(error).mutation(MutationOutcome::NotCommitted))?;
+            let input = builder.build()?;
 
-            let store = owner.store.clone();
-
-            let pending = owner
-                .runtime
-                .submit(async move { store.delete_object(input).await })
-                .map_err(|error| Error::from(error).mutation(MutationOutcome::NotCommitted))?;
-
-            handles::wait_mutation(pending)??;
+            owner.mutate(|store| async move { store.delete_object(input).await })?;
             Ok(())
         })
     }
@@ -1381,24 +1360,14 @@ pub(crate) unsafe extern "C" fn mikrio_v1_store_create_bucket(
             let input = sized(input)?;
 
             if input.expected_bucket_owner.optional_text()?.is_some() {
-                return Err(
-                    Error::invalid("CreateBucket does not accept expected_bucket_owner")
-                        .mutation(MutationOutcome::NotCommitted),
-                );
+                return Err(Error::invalid(
+                    "CreateBucket does not accept expected_bucket_owner",
+                ));
             }
 
-            let input = mikrio::CreateBucketInput::builder(input.bucket.text()?)
-                .build()
-                .map_err(|error| Error::from(error).mutation(MutationOutcome::NotCommitted))?;
+            let input = mikrio::CreateBucketInput::builder(input.bucket.text()?).build()?;
 
-            let store = owner.store.clone();
-
-            let pending = owner
-                .runtime
-                .submit(async move { store.create_bucket(input).await })
-                .map_err(|error| Error::from(error).mutation(MutationOutcome::NotCommitted))?;
-
-            handles::wait_mutation(pending)??;
+            owner.mutate(|store| async move { store.create_bucket(input).await })?;
             Ok(())
         })
     }
@@ -1430,13 +1399,7 @@ pub(crate) unsafe extern "C" fn mikrio_v1_store_head_bucket(
 
             let input = builder.build()?;
 
-            let store = owner.store.clone();
-
-            let value = handles::wait(
-                owner
-                    .runtime
-                    .submit(async move { store.head_bucket(input).await })?,
-            )??;
+            let value = owner.call(|store| async move { store.head_bucket(input).await })?;
 
             *result = Box::into_raw(Box::new(value.bucket_region().to_owned()));
             Ok(())
@@ -1470,13 +1433,8 @@ pub(crate) unsafe extern "C" fn mikrio_v1_store_get_bucket_location(
 
             let input = builder.build()?;
 
-            let store = owner.store.clone();
-
-            let value = handles::wait(
-                owner
-                    .runtime
-                    .submit(async move { store.get_bucket_location(input).await })?,
-            )??;
+            let value =
+                owner.call(|store| async move { store.get_bucket_location(input).await })?;
 
             if let Some(region) = value.location_constraint() {
                 *result = Box::into_raw(Box::new(region.to_owned()));
@@ -1509,200 +1467,10 @@ pub(crate) unsafe extern "C" fn mikrio_v1_store_delete_bucket(
                 builder = builder.expected_bucket_owner(value);
             }
 
-            let input = builder
-                .build()
-                .map_err(|error| Error::from(error).mutation(MutationOutcome::NotCommitted))?;
+            let input = builder.build()?;
 
-            let store = owner.store.clone();
-
-            let pending = owner
-                .runtime
-                .submit(async move { store.delete_bucket(input).await })
-                .map_err(|error| Error::from(error).mutation(MutationOutcome::NotCommitted))?;
-
-            handles::wait_mutation(pending)??;
+            owner.mutate(|store| async move { store.delete_bucket(input).await })?;
             Ok(())
-        })
-    }
-}
-
-#[cfg(test)]
-#[allow(
-    clippy::panic,
-    reason = "controlled entry/future unwinds test the foreign containment boundary"
-)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn unwinding_entry_initializes_outputs_and_preserves_an_unknown_mutation() {
-        let mut failure = ptr::null_mut();
-        let mut result = ptr::dangling_mut::<u8>();
-
-        // SAFETY: these local disjoint slots are valid through entry and error reclamation.
-        unsafe {
-            let status = entry(
-                &raw mut failure,
-                Some(MutationOutcome::NotCommitted),
-                || {
-                    let _result = output(&raw mut result)?;
-
-                    panic!("controlled entry unwind");
-                },
-            );
-
-            assert!(!failure.is_null(), "entry must return an owned error");
-
-            // Reclaim the matching allocation even if a later assertion fails.
-            let failure = Box::from_raw(failure);
-
-            assert_eq!(status, 1);
-            assert!(result.is_null());
-            assert_eq!(failure.outcome, Some(MutationOutcome::Unknown));
-            assert_eq!(failure.message, "native entry panicked");
-        }
-    }
-
-    #[test]
-    fn native_future_panic_is_contained_before_foreign_delivery() {
-        let runtime = HostRuntime::shared().expect("native runtime");
-        let mut failure = ptr::null_mut();
-
-        // SAFETY: exclusive local error slot and exactly one matching allocation reclamation.
-        unsafe {
-            let status = entry(&raw mut failure, Some(MutationOutcome::Unknown), || {
-                let pending = runtime.submit(async { panic!("controlled poll unwind") })?;
-
-                handles::wait::<()>(pending)
-            });
-
-            assert!(!failure.is_null(), "entry must return an owned error");
-
-            // Reclaim the matching allocation even if a later assertion fails.
-            let failure = Box::from_raw(failure);
-
-            assert_eq!(status, 1);
-            assert_eq!(failure.code, "IoError");
-            assert_eq!(failure.outcome, Some(MutationOutcome::Unknown));
-        }
-
-        assert_eq!(
-            handles::wait(runtime.submit(async { 7 }).unwrap()).unwrap(),
-            7
-        );
-    }
-
-    #[test]
-    fn lost_mutation_delivery_preserves_unknown_after_durable_creation() -> Result<(), String> {
-        crate::test_store::run("outcome", |owner| {
-            let runtime = &owner.runtime;
-            let store = &owner.store;
-
-            let worker = store.clone();
-
-            handles::wait(
-                runtime
-                    .submit(async move {
-                        worker
-                            .create_bucket(
-                                mikrio::CreateBucketInput::builder("attachments").build()?,
-                            )
-                            .await
-                    })
-                    .unwrap(),
-            )
-            .unwrap()
-            .unwrap();
-
-            let mut failure = ptr::null_mut();
-            let mut result = ptr::dangling_mut::<mikrio::CreateMultipartUploadOutput>();
-            let worker = store.clone();
-
-            // SAFETY: disjoint local slots stay live through entry and error reclamation.
-            unsafe {
-                let status = entry(
-                    &raw mut failure,
-                    Some(MutationOutcome::NotCommitted),
-                    || {
-                        let result = output(&raw mut result)?;
-
-                        let pending: mikrio_embed::Pending<
-                            Result<mikrio::CreateMultipartUploadOutput, mikrio::StorageError>,
-                        > = runtime.submit(async move {
-                            worker
-                                .create_multipart_upload(
-                                    mikrio::CreateMultipartUploadInput::builder(
-                                        "attachments",
-                                        "pending",
-                                    )
-                                    .build()
-                                    .unwrap(),
-                                )
-                                .await
-                                .unwrap();
-
-                            panic!("controlled lost acknowledgment after durable creation");
-                        })?;
-
-                        *result = Box::into_raw(Box::new(handles::wait_mutation(pending)??));
-                        Ok(())
-                    },
-                );
-
-                assert!(!failure.is_null(), "entry must return an owned error");
-
-                // Reclaim the matching allocation even if a later assertion fails.
-                let failure = Box::from_raw(failure);
-
-                assert_eq!(status, 1);
-                assert!(result.is_null());
-                assert_eq!(failure.code, "IoError");
-                assert_eq!(failure.outcome, Some(MutationOutcome::Unknown));
-            }
-
-            let worker = store.clone();
-
-            let uploads = handles::wait(
-                runtime
-                    .submit(async move {
-                        worker
-                            .list_multipart_uploads(
-                                mikrio::ListMultipartUploadsInput::builder("attachments")
-                                    .build()?,
-                            )
-                            .await
-                    })
-                    .unwrap(),
-            )
-            .unwrap()
-            .unwrap();
-
-            assert_eq!(uploads.uploads().len(), 1);
-            assert_eq!(uploads.uploads()[0].key(), "pending");
-
-            let worker = store.clone();
-
-            let rejected = handles::wait_mutation(
-                runtime
-                    .submit(async move {
-                        worker
-                            .create_multipart_upload(
-                                mikrio::CreateMultipartUploadInput::builder("absent", "pending")
-                                    .build()?,
-                            )
-                            .await
-                    })
-                    .unwrap(),
-            )
-            .unwrap()
-            .unwrap_err();
-
-            assert_eq!(rejected.code(), mikrio::ErrorCode::NoSuchBucket);
-
-            assert_eq!(
-                rejected.mutation_outcome(),
-                Some(&MutationOutcome::NotCommitted)
-            );
         })
     }
 }

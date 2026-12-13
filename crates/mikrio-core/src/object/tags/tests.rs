@@ -169,6 +169,7 @@ fn reserved_prefix_rules_match_for_new_and_persisted_tags() {
         );
 
         let encoded = format!(r#"{{"{key}":""}}"#);
+
         assert_eq!(
             ObjectTags::from_json(&encoded),
             Err(ObjectValueError::TagEncoding),

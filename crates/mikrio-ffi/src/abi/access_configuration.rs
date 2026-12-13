@@ -1,6 +1,6 @@
 //! Sized access-configuration inputs and independently owned immutable results.
 
-use super::{Error, MutationOutcome, Span, StoreHandle, entry, handles, output, required, sized};
+use super::{Error, MutationOutcome, Span, StoreHandle, entry, output, required, sized};
 
 #[derive(Clone, Copy, Default)]
 #[repr(C)]
@@ -333,13 +333,7 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_put_bucket_policy(
 
             let input = builder.build()?;
 
-            let store = owner.store.clone();
-
-            let pending = owner
-                .runtime
-                .submit(async move { store.put_bucket_policy(input).await })?;
-
-            handles::wait_mutation(pending)??;
+            owner.mutate(|store| async move { store.put_bucket_policy(input).await })?;
             Ok(())
         })
     }
@@ -381,13 +375,7 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_get_bucket_policy(
 
             let input = builder.build()?;
 
-            let store = owner.store.clone();
-
-            let pending = owner
-                .runtime
-                .submit(async move { store.get_bucket_policy(input).await })?;
-
-            let value = handles::wait(pending)??;
+            let value = owner.call(|store| async move { store.get_bucket_policy(input).await })?;
             *result = Box::into_raw(Box::new(value));
             Ok(())
         })
@@ -428,13 +416,7 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_delete_bucket_policy(
 
             let input = builder.build()?;
 
-            let store = owner.store.clone();
-
-            let pending = owner
-                .runtime
-                .submit(async move { store.delete_bucket_policy(input).await })?;
-
-            handles::wait_mutation(pending)??;
+            owner.mutate(|store| async move { store.delete_bucket_policy(input).await })?;
             Ok(())
         })
     }
@@ -476,13 +458,9 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_get_bucket_policy_status(
 
             let input = builder.build()?;
 
-            let store = owner.store.clone();
+            let value =
+                owner.call(|store| async move { store.get_bucket_policy_status(input).await })?;
 
-            let pending = owner
-                .runtime
-                .submit(async move { store.get_bucket_policy_status(input).await })?;
-
-            let value = handles::wait(pending)??;
             *result = Box::into_raw(Box::new(value));
             Ok(())
         })
@@ -527,13 +505,7 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_put_public_access_block(
 
             let input = builder.build()?;
 
-            let store = owner.store.clone();
-
-            let pending = owner
-                .runtime
-                .submit(async move { store.put_public_access_block(input).await })?;
-
-            handles::wait_mutation(pending)??;
+            owner.mutate(|store| async move { store.put_public_access_block(input).await })?;
             Ok(())
         })
     }
@@ -575,13 +547,9 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_get_public_access_block(
 
             let input = builder.build()?;
 
-            let store = owner.store.clone();
+            let value =
+                owner.call(|store| async move { store.get_public_access_block(input).await })?;
 
-            let pending = owner
-                .runtime
-                .submit(async move { store.get_public_access_block(input).await })?;
-
-            let value = handles::wait(pending)??;
             *result = Box::into_raw(Box::new(value));
             Ok(())
         })
@@ -622,13 +590,7 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_delete_public_access_block(
 
             let input = builder.build()?;
 
-            let store = owner.store.clone();
-
-            let pending = owner
-                .runtime
-                .submit(async move { store.delete_public_access_block(input).await })?;
-
-            handles::wait_mutation(pending)??;
+            owner.mutate(|store| async move { store.delete_public_access_block(input).await })?;
             Ok(())
         })
     }
@@ -679,13 +641,9 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_put_bucket_ownership_controls(
 
             let input = builder.build()?;
 
-            let store = owner.store.clone();
+            owner
+                .mutate(|store| async move { store.put_bucket_ownership_controls(input).await })?;
 
-            let pending = owner
-                .runtime
-                .submit(async move { store.put_bucket_ownership_controls(input).await })?;
-
-            handles::wait_mutation(pending)??;
             Ok(())
         })
     }
@@ -728,13 +686,9 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_get_bucket_ownership_controls(
 
             let input = builder.build()?;
 
-            let store = owner.store.clone();
+            let value = owner
+                .call(|store| async move { store.get_bucket_ownership_controls(input).await })?;
 
-            let pending = owner
-                .runtime
-                .submit(async move { store.get_bucket_ownership_controls(input).await })?;
-
-            let value = handles::wait(pending)??;
             *result = Box::into_raw(Box::new(value));
             Ok(())
         })
@@ -777,13 +731,7 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_get_bucket_acl(
 
             let input = builder.build()?;
 
-            let store = owner.store.clone();
-
-            let pending = owner
-                .runtime
-                .submit(async move { store.get_bucket_acl(input).await })?;
-
-            let value = handles::wait(pending)??;
+            let value = owner.call(|store| async move { store.get_bucket_acl(input).await })?;
             *result = Box::into_raw(Box::new(value));
             Ok(())
         })
@@ -828,13 +776,7 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_get_object_acl(
 
             let input = builder.build()?;
 
-            let store = owner.store.clone();
-
-            let pending = owner
-                .runtime
-                .submit(async move { store.get_object_acl(input).await })?;
-
-            let value = handles::wait(pending)??;
+            let value = owner.call(|store| async move { store.get_object_acl(input).await })?;
             *result = Box::into_raw(Box::new(value));
             Ok(())
         })

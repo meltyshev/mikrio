@@ -8,7 +8,8 @@ use mikrio_embed::{CloseGate, HostRuntime, ProcessBound};
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
-use crate::{context_exit, host_error, native_error, storage_error, values, wait_transfer};
+use crate::runtime::{wait_close, wait_transfer};
+use crate::{context_exit, host_error, native_error, storage_error, values};
 
 struct Owner {
     body: Body,
@@ -35,6 +36,10 @@ impl ObjectBody {
             }),
         }
     }
+
+    fn owner(&self) -> PyResult<&Owner> {
+        self.owner.get().map_err(|error| host_error(&error))
+    }
 }
 
 #[pymethods]
@@ -47,7 +52,7 @@ impl ObjectBody {
         py: Python<'py>,
         max_bytes: &Bound<'_, PyAny>,
     ) -> PyResult<Option<Bound<'py, PyBytes>>> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
         let max_bytes = values::bound(max_bytes)?;
 
         if max_bytes == 0 {
@@ -79,7 +84,7 @@ impl ObjectBody {
         py: Python<'py>,
         max_bytes: &Bound<'_, PyAny>,
     ) -> PyResult<Bound<'py, PyBytes>> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
 
         let (mut reading, length) = owner
             .body
@@ -124,7 +129,7 @@ impl ObjectBody {
 
     /// Cancel a pending read and wait for native release. Repeated close is harmless.
     fn close(&self, py: Python<'_>) -> PyResult<()> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
 
         owner.body.cancel();
 
@@ -135,26 +140,11 @@ impl ObjectBody {
             .begin(&owner.runtime, async move { body.close().await })
             .map_err(|error| host_error(&error))?;
 
-        loop {
-            py.check_signals()?;
-
-            let Some(result) = py
-                .detach(|| pending.wait(std::time::Duration::from_millis(50)))
-                .map_err(|error| host_error(&error))?
-            else {
-                continue;
-            };
-
-            return match result.as_ref() {
-                Ok(Ok(())) => Ok(()),
-                Ok(Err(error)) => Err(failure(py, error)),
-                Err(error) => Err(host_error(error)),
-            };
-        }
+        wait_close(py, &pending, failure)
     }
 
     fn __enter__(slf: PyRef<'_, Self>) -> PyResult<PyRef<'_, Self>> {
-        slf.owner.get().map_err(|error| host_error(&error))?;
+        slf.owner()?;
         Ok(slf)
     }
 

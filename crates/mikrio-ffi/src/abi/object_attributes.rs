@@ -1,6 +1,6 @@
 //! Sized Attributes requests and borrowed views of detached owned results.
 
-use super::{Error, OptionalU64, Span, StoreHandle, entry, handles, output, required, sized};
+use super::{Error, OptionalU64, Span, StoreHandle, entry, output, required, sized};
 
 #[derive(Clone, Copy)]
 #[repr(C)]
@@ -77,13 +77,10 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_get_object_attributes(
 
             let input = builder.build()?;
 
-            let store = owner.store.clone();
+            let value =
+                owner.call(|store| async move { store.get_object_attributes(input).await })?;
 
-            let pending = owner
-                .runtime
-                .submit(async move { store.get_object_attributes(input).await })?;
-
-            *result = Box::into_raw(Box::new(handles::wait(pending)??));
+            *result = Box::into_raw(Box::new(value));
             Ok(())
         })
     }

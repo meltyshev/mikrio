@@ -91,7 +91,7 @@ impl UploadPartCopyInput {
     /// Destination account assertion.
     #[must_use]
     pub fn expected_bucket_owner(&self) -> Option<&str> {
-        self.upload.owner.as_deref()
+        self.upload.expected_owner.as_deref()
     }
 
     /// Source account assertion.
@@ -186,7 +186,7 @@ impl UploadPartCopyInputBuilder {
     /// # Errors
     /// Rejects invalid identities, owners, part positions, source conditions and range syntax.
     pub fn build(self) -> Result<UploadPartCopyInput, StorageError> {
-        super::validate_owner(self.expected_source_bucket_owner.as_deref())?;
+        crate::bucket::validate_owner(self.expected_source_bucket_owner.as_deref())?;
 
         let range = self
             .copy_source_range

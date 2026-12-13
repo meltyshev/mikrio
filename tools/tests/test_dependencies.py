@@ -71,6 +71,7 @@ class DependencyTests(unittest.TestCase):
         published = datetime.datetime(2020, 1, 1, tzinfo=datetime.UTC)
         now = published + datetime.timedelta(hours=1)
         expires = published + datetime.timedelta(hours=2)
+
         release = {
             "num": package.version,
             "checksum": package.checksum,
@@ -81,9 +82,11 @@ class DependencyTests(unittest.TestCase):
         with patch.dict(dependencies.RELEASE_AGE_EXCEPTIONS, {package: expires}):
             with patch("builtins.print") as report:
                 dependencies.check_release(package, release, now)
+
                 dependencies.check_release(
                     package, release, published + dependencies.MINIMUM_RELEASE_AGE
                 )
+
                 report.assert_called_once_with(
                     f"example@1.2.3: using release-age exception until {expires.isoformat()}"
                 )

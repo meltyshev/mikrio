@@ -79,6 +79,7 @@ impl Service {
     ) -> std::io::Result<Self> {
         let region = connection.info().record.region.clone();
         let access = Access::new(connection.clone(), bootstrap).observations();
+
         Self::build(
             &region,
             backend,

@@ -4,8 +4,8 @@ use mikrio_embed::ProcessBound;
 
 use super::{
     Error, METADATA_LIMITS, MutationOutcome, OptionalI64, OptionalU64, Pair, Span, StoreHandle,
-    TAG_LIMITS, Writer, WriterHandle, entry, handles, output, pairs, parse_checksum_algorithm,
-    required, sized,
+    TAG_LIMITS, Writer, WriterHandle, entry, output, pairs, parse_checksum_algorithm, required,
+    sized,
 };
 
 #[derive(Clone, Copy)]
@@ -237,13 +237,8 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_copy_object(
 
             let input = builder.build()?;
 
-            let store = owner.store.clone();
-
-            let pending = owner
-                .runtime
-                .submit(async move { store.copy_object(input).await })?;
-
-            *result = Box::into_raw(Box::new(handles::wait_mutation(pending)??));
+            let value = owner.mutate(|store| async move { store.copy_object(input).await })?;
+            *result = Box::into_raw(Box::new(value));
             Ok(())
         })
     }
@@ -349,13 +344,10 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_create_multipart_upload(
 
             let input = builder.build()?;
 
-            let store = owner.store.clone();
+            let value =
+                owner.mutate(|store| async move { store.create_multipart_upload(input).await })?;
 
-            let pending = owner
-                .runtime
-                .submit(async move { store.create_multipart_upload(input).await })?;
-
-            *result = Box::into_raw(Box::new(handles::wait_mutation(pending)??));
+            *result = Box::into_raw(Box::new(value));
             Ok(())
         })
     }
@@ -545,13 +537,8 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_upload_part_copy(
 
             let input = builder.build()?;
 
-            let store = owner.store.clone();
-
-            let pending = owner
-                .runtime
-                .submit(async move { store.upload_part_copy(input).await })?;
-
-            *result = Box::into_raw(Box::new(handles::wait_mutation(pending)??));
+            let value = owner.mutate(|store| async move { store.upload_part_copy(input).await })?;
+            *result = Box::into_raw(Box::new(value));
             Ok(())
         })
     }
@@ -648,13 +635,10 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_complete_multipart_upload(
 
             let input = builder.build()?;
 
-            let store = owner.store.clone();
+            let value = owner
+                .mutate(|store| async move { store.complete_multipart_upload(input).await })?;
 
-            let pending = owner
-                .runtime
-                .submit(async move { store.complete_multipart_upload(input).await })?;
-
-            *result = Box::into_raw(Box::new(handles::wait_mutation(pending)??));
+            *result = Box::into_raw(Box::new(value));
             Ok(())
         })
     }
@@ -701,13 +685,7 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_abort_multipart_upload(
 
             let input = builder.build()?;
 
-            let store = owner.store.clone();
-
-            let pending = owner
-                .runtime
-                .submit(async move { store.abort_multipart_upload(input).await })?;
-
-            handles::wait_mutation(pending)??;
+            owner.mutate(|store| async move { store.abort_multipart_upload(input).await })?;
             Ok(())
         })
     }
@@ -772,13 +750,8 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_list_parts(
 
             let input = builder.build()?;
 
-            let store = owner.store.clone();
-
-            let pending = owner
-                .runtime
-                .submit(async move { store.list_parts(input).await })?;
-
-            *result = Box::into_raw(Box::new(handles::wait(pending)??));
+            let value = owner.call(|store| async move { store.list_parts(input).await })?;
+            *result = Box::into_raw(Box::new(value));
             Ok(())
         })
     }
@@ -849,13 +822,10 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_list_multipart_uploads(
 
             let input = builder.build()?;
 
-            let store = owner.store.clone();
+            let value =
+                owner.call(|store| async move { store.list_multipart_uploads(input).await })?;
 
-            let pending = owner
-                .runtime
-                .submit(async move { store.list_multipart_uploads(input).await })?;
-
-            *result = Box::into_raw(Box::new(handles::wait(pending)??));
+            *result = Box::into_raw(Box::new(value));
             Ok(())
         })
     }

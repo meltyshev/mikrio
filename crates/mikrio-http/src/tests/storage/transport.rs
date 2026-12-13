@@ -625,6 +625,7 @@ fn header_count_and_query_envelope_reject_before_storage_and_leave_service_usabl
         );
 
         let baseline = request("GET", "/photos/envelope", "", &[]);
+
         let baseline = std::str::from_utf8(&baseline)?
             .split_once("\r\n\r\n")
             .unwrap()

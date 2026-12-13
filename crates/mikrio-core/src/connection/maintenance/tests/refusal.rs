@@ -2,48 +2,6 @@
 
 use super::*;
 use crate::GuardManager;
-use crate::connection::Connection;
-use crate::integrity::{PutIntegrity, PutIntegrityInput};
-use crate::object::{
-    BucketName, ObjectKey, PutRequest, ReadConditions, ReadConditionsInput, ReadRequest,
-    Representation, UserMetadata, WriteConditions,
-};
-use crate::test_directory::TestDirectory;
-use std::io;
-
-type TestResult = Result<(), Box<dyn std::error::Error>>;
-
-fn runtime() -> io::Result<tokio::runtime::Runtime> {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-}
-
-fn put() -> PutRequest {
-    PutRequest {
-        bucket: BucketName::parse("attachments").unwrap(),
-        key: ObjectKey::parse("selected").unwrap(),
-        expected_owner: None,
-        content_length: None,
-        representation: Representation::default(),
-        metadata: UserMetadata::default(),
-        tags: None,
-        integrity: PutIntegrity::new(PutIntegrityInput::default()).unwrap(),
-        conditions: WriteConditions::new(None, None).unwrap(),
-    }
-}
-
-fn read() -> ReadRequest {
-    ReadRequest {
-        bucket: BucketName::parse("attachments").unwrap(),
-        key: ObjectKey::parse("selected").unwrap(),
-        expected_owner: None,
-        conditions: ReadConditions::new(ReadConditionsInput::default()).unwrap(),
-        range: None,
-        part_number: None,
-        response: Representation::default(),
-    }
-}
 
 #[test]
 fn dropped_context_settles_scheduler_without_terminal_signal_or_store_mutation() -> TestResult {
@@ -52,14 +10,7 @@ fn dropped_context_settles_scheduler_without_terminal_signal_or_store_mutation()
     runtime()?.block_on(async {
         let path = directory.path().join("store");
         let connection = Connection::open(path.clone(), None).await?;
-
-        connection
-            .owner
-            .state
-            .context
-            .test_hooks
-            .pause_maintenance
-            .store(true, std::sync::atomic::Ordering::SeqCst);
+        connection.pause_maintenance();
 
         connection
             .create_bucket(BucketName::parse("attachments")?)
@@ -129,14 +80,7 @@ fn live_blob_refusal_clears_stale_hint_without_unlink_and_survives_reopen() -> T
     runtime()?.block_on(async {
         let path = directory.path().join("store");
         let connection = Connection::open(path.clone(), None).await?;
-
-        connection
-            .owner
-            .state
-            .context
-            .test_hooks
-            .pause_maintenance
-            .store(true, std::sync::atomic::Ordering::SeqCst);
+        connection.pause_maintenance();
 
         connection
             .create_bucket(BucketName::parse("attachments")?)
@@ -306,14 +250,7 @@ fn corrupt_gc_candidate_preserves_its_files_and_does_not_block_the_same_shard() 
     runtime()?.block_on(async {
         let path = directory.path().join("store");
         let connection = Connection::open(path.clone(), None).await?;
-
-        connection
-            .owner
-            .state
-            .context
-            .test_hooks
-            .pause_maintenance
-            .store(true, std::sync::atomic::Ordering::SeqCst);
+        connection.pause_maintenance();
 
         let sql = rusqlite::Connection::open(path.join("metadata.sqlite3"))?;
         let corrupt = BlobId::from_bytes([8; 16]);

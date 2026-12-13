@@ -276,6 +276,7 @@ async function pump(
       // The fresh non-shared buffer also makes SharedArrayBuffer-backed input
       // safe to lend to Rust; no concurrently writable foreign memory is borrowed.
       isProducerCall = true;
+
       if (chunk.byteLength !== chunkLength) {
         throw new TypeError("body chunk changed length before it was consumed");
       }

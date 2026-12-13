@@ -1,6 +1,6 @@
 //! Basic operations translate owned values and execute on the managed runtime.
 
-use mikrio_embed::body::Body;
+use mikrio_embed::body::split_get;
 use napi::bindgen_prelude::{PromiseRaw, Utf16String};
 use napi::{Env, Result};
 use napi_derive::napi;
@@ -194,7 +194,7 @@ impl NativeStore {
         input: NativeReadInput,
         cancellation: &NativeCancellation,
     ) -> Result<PromiseRaw<'env, NativeGetOutput>> {
-        let input = input.try_into_get_input(*env)?;
+        let input = input.try_into_input(*env)?;
         let store = self.store.clone();
 
         dispatch(
@@ -202,15 +202,12 @@ impl NativeStore {
             cancellation,
             false,
             async move {
-                let output = store.get_object(input).await?;
-                let facts = NativeReadOutput::from(&output);
-                let length = output.content_length();
+                let (facts, body) = split_get(store.get_object(input).await?);
 
-                let body = NativeBody {
-                    body: Body::new(output.into_body(), length),
-                };
-
-                Ok(NativeGetOutput { facts, body })
+                Ok(NativeGetOutput {
+                    facts: NativeReadOutput::from(&facts),
+                    body: NativeBody { body },
+                })
             },
             |_, output| Ok(output),
         )
@@ -227,7 +224,7 @@ impl NativeStore {
         input: NativeReadInput,
         cancellation: &NativeCancellation,
     ) -> Result<PromiseRaw<'env, NativeReadOutput>> {
-        let input = input.try_into_head_input(*env)?;
+        let input = mikrio::embedding::into_head_input(input.try_into_input(*env)?);
         let store = self.store.clone();
 
         dispatch(

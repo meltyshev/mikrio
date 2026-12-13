@@ -412,15 +412,8 @@ impl CopyObjectInputBuilder {
     pub fn build(self) -> Result<CopyObjectInput, StorageError> {
         let object = ObjectRef::new(&self.bucket, &self.key)?;
 
-        for owner in [
-            &self.expected_bucket_owner,
-            &self.expected_source_bucket_owner,
-        ]
-        .into_iter()
-        .flatten()
-        {
-            mikrio_core::access::validate_account_id(owner).map_err(StorageError::from_identity)?;
-        }
+        crate::bucket::validate_owner(self.expected_bucket_owner.as_deref())?;
+        crate::bucket::validate_owner(self.expected_source_bucket_owner.as_deref())?;
 
         if self.tags.is_some() && self.tagging_directive != CopyDirective::Replace {
             return Err(StorageError::from_object(

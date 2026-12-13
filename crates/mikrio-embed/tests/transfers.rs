@@ -6,7 +6,7 @@ mod test_directory;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
 use mikrio::{CreateBucketInput, GetObjectInput, OpenOptions, PutObjectInput, Store};
-use mikrio_embed::body::{Body, BodyError};
+use mikrio_embed::body::{BodyError, split_get};
 use mikrio_embed::chunks::ChunkError;
 use mikrio_embed::upload::Upload;
 use test_directory::TestDirectory;
@@ -98,7 +98,7 @@ fn host_body_claims_span_collections_and_abandonment_closes_the_cursor() {
                 .await
                 .unwrap();
 
-            let body = Body::new(output.into_body(), 6);
+            let (_, body) = split_get(output);
             let mut reading = body.start_read().unwrap();
             assert!(matches!(body.start_read(), Err(BodyError::InUse)));
             assert_eq!(reading.next(2).await.unwrap().unwrap(), b"ab");
@@ -114,12 +114,28 @@ fn host_body_claims_span_collections_and_abandonment_closes_the_cursor() {
             body.close().await.unwrap();
             body.close().await.unwrap();
 
+            let range = GetObjectInput::builder("bucket", "key")
+                .range("bytes=1-3")
+                .build()
+                .unwrap();
+
+            let (facts, body) = split_get(store.get_object(range).await.unwrap());
+            assert_eq!(facts.content_length(), 3);
+            assert_eq!(facts.content_range(), Some("bytes 1-3/6"));
+
+            let (mut collection, length) = body.collection(3).unwrap();
+            assert_eq!(length, 3);
+            assert_eq!(collection.next(3).await.unwrap().unwrap(), b"bcd");
+            assert!(collection.next(1).await.unwrap().is_none());
+            drop(collection);
+            body.close().await.unwrap();
+
             let output = store
                 .get_object(GetObjectInput::builder("bucket", "key").build().unwrap())
                 .await
                 .unwrap();
 
-            let body = Body::new(output.into_body(), 6);
+            let (_, body) = split_get(output);
             assert!(matches!(body.collection(5), Err(BodyError::TooLarge)));
             body.close().await.unwrap();
 
@@ -128,7 +144,7 @@ fn host_body_claims_span_collections_and_abandonment_closes_the_cursor() {
                 .await
                 .unwrap();
 
-            let body = Body::new(output.into_body(), 6);
+            let (_, body) = split_get(output);
             let (mut collection, _) = body.collection(6).unwrap();
             assert_eq!(collection.next(99).await.unwrap().unwrap(), b"abcdef");
             assert!(collection.next(1).await.unwrap().is_none());
@@ -146,7 +162,7 @@ fn host_body_claims_span_collections_and_abandonment_closes_the_cursor() {
                 .await
                 .unwrap();
 
-            let body = Body::new(output.into_body(), 6);
+            let (_, body) = split_get(output);
             store.close().await.unwrap();
             body
         })

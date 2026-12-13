@@ -1,7 +1,7 @@
 //! Borrow lifecycle arrays only for the call; detached views borrow owned output.
 
 use super::{
-    Error, MutationOutcome, OptionalU64, Span, StoreHandle, entry, handles, output, required, sized,
+    Error, MutationOutcome, OptionalU64, Span, StoreHandle, entry, output, required, sized,
 };
 
 #[repr(C)]
@@ -196,13 +196,10 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_put_bucket_lifecycle_configurati
 
             let input = builder.build()?;
 
-            let store = owner.store.clone();
+            owner.mutate(|store| async move {
+                store.put_bucket_lifecycle_configuration(input).await
+            })?;
 
-            let pending = owner
-                .runtime
-                .submit(async move { store.put_bucket_lifecycle_configuration(input).await })?;
-
-            handles::wait_mutation(pending)??;
             Ok(())
         })
     }
@@ -245,13 +242,10 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_get_bucket_lifecycle_configurati
 
             let input = builder.build()?;
 
-            let store = owner.store.clone();
+            let value = owner.call(|store| async move {
+                store.get_bucket_lifecycle_configuration(input).await
+            })?;
 
-            let pending = owner
-                .runtime
-                .submit(async move { store.get_bucket_lifecycle_configuration(input).await })?;
-
-            let value = handles::wait(pending)??;
             *result = Box::into_raw(Box::new(value));
             Ok(())
         })
@@ -292,13 +286,7 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_delete_bucket_lifecycle(
 
             let input = builder.build()?;
 
-            let store = owner.store.clone();
-
-            let pending = owner
-                .runtime
-                .submit(async move { store.delete_bucket_lifecycle(input).await })?;
-
-            handles::wait_mutation(pending)??;
+            owner.mutate(|store| async move { store.delete_bucket_lifecycle(input).await })?;
             Ok(())
         })
     }

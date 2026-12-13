@@ -66,6 +66,7 @@ fn existing_only_contender_waits_for_recognized_initialization_authority() -> Te
     let marker = IdentityMarker::initializing(StoreId::from_bytes([42; 16]));
     partial(&path, &marker)?;
     let manager = GuardManager::open(&path)?;
+
     let guard = manager
         .try_acquire(GuardTarget::Store, GuardMode::Exclusive)?
         .unwrap();

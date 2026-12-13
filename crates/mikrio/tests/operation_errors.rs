@@ -295,6 +295,7 @@ fn object_rejections_preserve_acknowledged_bytes_after_reopen() -> TestResult {
         store.close().await?;
 
         let reopened = stores.open(OpenOptions::new(path)).await?;
+
         let mut object = reopened
             .get_object(GetObjectInput::builder("photos", "kept").build()?)
             .await?;
@@ -452,6 +453,7 @@ fn multipart_rejections_preserve_parts_and_destination_before_successful_complet
         store.close().await?;
 
         let reopened = stores.open(OpenOptions::new(path)).await?;
+
         let mut completed = reopened
             .get_object(GetObjectInput::builder("photos", "destination").build()?)
             .await?;

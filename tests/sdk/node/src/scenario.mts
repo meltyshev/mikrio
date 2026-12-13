@@ -88,12 +88,10 @@ function lost(error: unknown): boolean {
   assert.ok(error instanceof Error && !(error instanceof S3ServiceException));
   assert.ok(!("$response" in error));
 
-  if (
-    "$metadata" in error &&
-    error.$metadata &&
-    typeof error.$metadata === "object"
-  ) {
-    assert.ok(!("httpStatusCode" in error.$metadata));
+  const metadata = "$metadata" in error ? error.$metadata : undefined;
+
+  if (metadata && typeof metadata === "object") {
+    assert.ok(!("httpStatusCode" in metadata));
   }
 
   assert.ok(
@@ -367,10 +365,12 @@ async function lostParts(sdk: S3Client): Promise<void> {
 
 async function framing(writer: S3Client, reader: S3Client): Promise<void> {
   const target = { Bucket: "photos", Key: "retry" };
+
   const put = () =>
     writer.send(new PutObjectCommand({ ...target, Body: "retry" }));
 
   await assert.rejects(put(), service("InternalError", 500));
+
   await assert.rejects(
     reader.send(new HeadObjectCommand(target)),
     service("NotFound", 404),
@@ -409,6 +409,7 @@ async function framing(writer: S3Client, reader: S3Client): Promise<void> {
     );
 
     await assert.rejects(writer.send(command), service("SlowDown", 503));
+
     await assert.rejects(
       reader.send(new HeadObjectCommand({ ...target, Key })),
       service("NotFound", 404),

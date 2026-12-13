@@ -65,11 +65,7 @@ impl ReadInputBuilder {
 
     fn build(self) -> Result<ReadInput, StorageError> {
         let object = ObjectRef::new(&self.bucket, &self.key)?;
-
-        if let Some(account) = &self.expected_bucket_owner {
-            mikrio_core::access::validate_account_id(account)
-                .map_err(StorageError::from_identity)?;
-        }
+        crate::bucket::validate_owner(self.expected_bucket_owner.as_deref())?;
 
         Ok(ReadInput {
             object,
@@ -328,6 +324,12 @@ impl GetObjectInputBuilder {
 /// Owned values for inspecting object metadata without acquiring a response body.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeadObjectInput(ReadInput);
+
+/// Reuse the validated GET selection for a metadata-only request.
+#[must_use]
+pub fn into_head_input(input: GetObjectInput) -> HeadObjectInput {
+    HeadObjectInput(input.0)
+}
 
 impl HeadObjectInput {
     /// Start a builder with the required literal bucket/key pair.

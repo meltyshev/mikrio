@@ -40,6 +40,22 @@ pub struct ReadRequest {
     pub response: Representation,
 }
 
+impl ReadRequest {
+    /// Select a whole object without read conditions or response overrides.
+    #[must_use]
+    pub fn new(bucket: BucketName, key: ObjectKey, expected_owner: Option<String>) -> Self {
+        Self {
+            bucket,
+            key,
+            expected_owner,
+            conditions: ReadConditions::default(),
+            range: None,
+            part_number: None,
+            response: Representation::default(),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct StoredObject {
     pub bucket_id: [u8; 16],

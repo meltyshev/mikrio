@@ -183,73 +183,8 @@ pub struct NativeReadInput {
 }
 
 impl NativeReadInput {
-    pub(super) fn try_into_get_input(self, env: Env) -> Result<mikrio::GetObjectInput> {
+    pub(super) fn try_into_input(self, env: Env) -> Result<mikrio::GetObjectInput> {
         let mut builder = mikrio::GetObjectInput::builder(
-            try_to_string(env, &self.bucket)?,
-            try_to_string(env, &self.key)?,
-        );
-
-        if let Some(value) = self.expected_bucket_owner {
-            builder = builder.expected_bucket_owner(try_to_string(env, &value)?);
-        }
-
-        if let Some(value) = self.range {
-            builder = builder.range(try_to_string(env, &value)?);
-        }
-
-        if let Some(value) = self.part_number {
-            builder = builder.part_number(try_to_count(env, value)?);
-        }
-
-        if let Some(value) = self.response_content_type {
-            builder = builder.response_content_type(try_to_string(env, &value)?);
-        }
-
-        if let Some(value) = self.response_content_encoding {
-            builder = builder.response_content_encoding(try_to_string(env, &value)?);
-        }
-
-        if let Some(value) = self.response_content_disposition {
-            builder = builder.response_content_disposition(try_to_string(env, &value)?);
-        }
-
-        if let Some(value) = self.response_content_language {
-            builder = builder.response_content_language(try_to_string(env, &value)?);
-        }
-
-        if let Some(value) = self.response_cache_control {
-            builder = builder.response_cache_control(try_to_string(env, &value)?);
-        }
-
-        if let Some(value) = self.response_expires {
-            builder = builder.response_expires(try_to_timestamp(env, value)?);
-        }
-
-        if let Some(value) = self.if_match {
-            builder = builder.if_match(try_to_string(env, &value)?);
-        }
-
-        if let Some(value) = self.if_none_match {
-            builder = builder.if_none_match(try_to_string(env, &value)?);
-        }
-
-        if let Some(value) = self.if_modified_since {
-            builder = builder.if_modified_since(try_to_timestamp(env, value)?);
-        }
-
-        if let Some(value) = self.if_unmodified_since {
-            builder = builder.if_unmodified_since(try_to_timestamp(env, value)?);
-        }
-
-        if let Some(value) = self.checksum_mode {
-            builder = builder.checksum_mode(try_to_checksum_mode(env, &value)?);
-        }
-
-        builder.build().map_err(|error| native_error(env, &error))
-    }
-
-    pub(super) fn try_into_head_input(self, env: Env) -> Result<mikrio::HeadObjectInput> {
-        let mut builder = mikrio::HeadObjectInput::builder(
             try_to_string(env, &self.bucket)?,
             try_to_string(env, &self.key)?,
         );
@@ -368,41 +303,6 @@ pub struct NativeReadOutput {
     pub expires: Option<i64>,
     pub parts_count: Option<u32>,
     pub checksum_type: Option<String>,
-}
-
-impl From<&mikrio::GetObjectOutput> for NativeReadOutput {
-    fn from(output: &mikrio::GetObjectOutput) -> Self {
-        Self {
-            content_length: output.content_length().into(),
-            etag: output.etag().to_owned(),
-            last_modified: output.last_modified().as_unix_millis(),
-            metadata: output
-                .metadata()
-                .iter()
-                .map(|(key, value)| NativeMetadata {
-                    key: key.clone(),
-                    value: value.clone(),
-                })
-                .collect(),
-            tag_count: output.tag_count(),
-            content_type: output.content_type().map(str::to_owned),
-            content_encoding: output.content_encoding().map(str::to_owned),
-            content_disposition: output.content_disposition().map(str::to_owned),
-            content_language: output.content_language().map(str::to_owned),
-            cache_control: output.cache_control().map(str::to_owned),
-            content_range: output.content_range().map(str::to_owned),
-            checksum_crc32: output.checksum_crc32().map(str::to_owned),
-            checksum_crc32c: output.checksum_crc32c().map(str::to_owned),
-            checksum_sha1: output.checksum_sha1().map(str::to_owned),
-            checksum_sha256: output.checksum_sha256().map(str::to_owned),
-            checksum_crc64_nvme: output.checksum_crc64_nvme().map(str::to_owned),
-            expires: output.expires().map(mikrio::Timestamp::as_unix_millis),
-            parts_count: output.parts_count(),
-            checksum_type: output
-                .checksum_type()
-                .map(|value| value.as_str().to_owned()),
-        }
-    }
 }
 
 impl From<&mikrio::HeadObjectOutput> for NativeReadOutput {

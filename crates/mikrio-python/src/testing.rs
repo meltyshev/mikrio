@@ -11,6 +11,7 @@ use pyo3::exceptions::{PyBaseException, PyException};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
+use crate::runtime::POLL_INTERVAL;
 use crate::{chain_cleanup_error, host_error};
 
 mod values;
@@ -197,7 +198,7 @@ fn settle<T: Send>(
     mut wait: impl FnMut(Duration) -> Result<Option<T>, HostError> + Send,
 ) -> Result<T, HostError> {
     loop {
-        let result = py.detach(|| wait(Duration::from_millis(50)))?;
+        let result = py.detach(|| wait(POLL_INTERVAL))?;
 
         if let Err(signal) = py.check_signals() {
             interrupt.get_or_insert(signal);

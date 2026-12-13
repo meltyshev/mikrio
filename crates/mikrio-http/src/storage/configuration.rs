@@ -1,7 +1,7 @@
 //! Configuration envelopes are complete and verified before core transactions.
 
 use mikrio_core::access::BucketAccessRequest;
-use mikrio_core::object::{BucketName, ObjectKey, ReadConditions, ReadRequest};
+use mikrio_core::object::{BucketName, ObjectKey, ReadRequest};
 use mikrio_core::{MutationOutcome, OperationFailure, PublicAccessBlock};
 use s3s::dto;
 use s3s::{S3Request, S3Response, S3Result, s3_error};
@@ -245,15 +245,11 @@ pub(super) async fn object_acl(
     let identity = identity(&request)?;
     let input = request.input;
 
-    let read = ReadRequest {
-        bucket: BucketName::parse(&input.bucket).map_err(|_| s3_error!(InvalidBucketName))?,
-        key: ObjectKey::parse(&input.key).map_err(|_| s3_error!(InvalidArgument))?,
-        expected_owner: input.expected_bucket_owner,
-        conditions: ReadConditions::default(),
-        range: None,
-        part_number: None,
-        response: mikrio_core::object::Representation::default(),
-    };
+    let read = ReadRequest::new(
+        BucketName::parse(&input.bucket).map_err(|_| s3_error!(InvalidBucketName))?,
+        ObjectKey::parse(&input.key).map_err(|_| s3_error!(InvalidArgument))?,
+        input.expected_bucket_owner,
+    );
 
     let owner = Dispatch::new(&request.extensions)
         .run(storage.0.get_object_acl_http(identity, read))

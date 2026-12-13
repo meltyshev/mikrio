@@ -69,10 +69,12 @@ fn failed_open_waits_for_the_worker_before_removal() -> TestResult {
         assert!(!root.try_exists()?);
 
         fixture.remove().await?;
+
         assert!(matches!(
             fixture.open().await,
             Err(ConnectionError::StoreClosed)
         ));
+
         Ok(())
     })
 }

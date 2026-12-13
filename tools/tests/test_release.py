@@ -319,6 +319,7 @@ class ReleaseTests(unittest.TestCase):
             "Two spaces  \nnext line\\\nlast line.\n\n"
             "```js\nconst x=1\nconst y=2\n```\n"
         )
+
         entry = (
             "### Changes\n\nWrapped\nparagraph.\n\n"
             "- Wrapped\n  item.\n  - Nested\n    item.\n- Another item.\n\n"

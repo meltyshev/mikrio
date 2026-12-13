@@ -1,6 +1,6 @@
 //! Sized listing input and detached page/item views with one allocation owner.
 
-use super::{Error, OptionalU64, Span, StoreHandle, entry, handles, output, required, sized};
+use super::{Error, OptionalU64, Span, StoreHandle, entry, output, required, sized};
 
 #[derive(Clone, Copy)]
 #[repr(C)]
@@ -93,13 +93,8 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_list_objects_v2(
 
             let input = builder.build()?;
 
-            let store = owner.store.clone();
-
-            let pending = owner
-                .runtime
-                .submit(async move { store.list_objects_v2(input).await })?;
-
-            *result = Box::into_raw(Box::new(handles::wait(pending)??));
+            let value = owner.call(|store| async move { store.list_objects_v2(input).await })?;
+            *result = Box::into_raw(Box::new(value));
             Ok(())
         })
     }
@@ -241,13 +236,8 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_list_buckets(
 
             let input = builder.build()?;
 
-            let store = owner.store.clone();
-
-            let pending = owner
-                .runtime
-                .submit(async move { store.list_buckets(input).await })?;
-
-            *result = Box::into_raw(Box::new(handles::wait(pending)??));
+            let value = owner.call(|store| async move { store.list_buckets(input).await })?;
+            *result = Box::into_raw(Box::new(value));
             Ok(())
         })
     }

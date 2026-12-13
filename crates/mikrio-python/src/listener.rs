@@ -6,9 +6,8 @@ use mikrio_embed::{CloseGate, HostRuntime, ProcessBound};
 use pyo3::prelude::*;
 use pyo3::types::PyString;
 
-use crate::{
-    Store, context_exit, host_error, native_error, storage_error, values, wait, wait_close,
-};
+use crate::runtime::wait_close;
+use crate::{Store, context_exit, host_error, native_error, storage_error, values};
 
 /// Detached listener signing credentials; the secret is omitted from repr.
 #[pyclass(frozen, module = "mikrio")]
@@ -77,47 +76,35 @@ pub(crate) struct Server {
     owner: ProcessBound<Owner>,
 }
 
+impl Server {
+    fn owner(&self) -> PyResult<&Owner> {
+        self.owner.get().map_err(|error| host_error(&error))
+    }
+}
+
 #[pymethods]
 impl Server {
     #[getter]
     fn endpoint(&self) -> PyResult<String> {
-        Ok(self
-            .owner
-            .get()
-            .map_err(|error| host_error(&error))?
-            .server
-            .endpoint()
-            .to_owned())
+        Ok(self.owner()?.server.endpoint().to_owned())
     }
 
     #[getter]
     fn region(&self) -> PyResult<String> {
-        Ok(self
-            .owner
-            .get()
-            .map_err(|error| host_error(&error))?
-            .server
-            .region()
-            .to_owned())
+        Ok(self.owner()?.server.region().to_owned())
     }
 
     #[getter]
     fn credentials(&self) -> PyResult<Credentials> {
         Ok(Credentials {
-            value: self
-                .owner
-                .get()
-                .map_err(|error| host_error(&error))?
-                .server
-                .credentials()
-                .clone(),
+            value: self.owner()?.server.credentials().clone(),
         })
     }
 
     /// Stop accepting requests and settle this listener's work without closing the store.
     /// Repeated calls join shutdown; a failed close can be retried.
     fn close(&self, py: Python<'_>) -> PyResult<()> {
-        let owner = self.owner.get().map_err(|error| host_error(&error))?;
+        let owner = self.owner()?;
         let server = owner.server.clone();
 
         let pending = owner
@@ -125,11 +112,11 @@ impl Server {
             .begin(&owner.runtime, async move { server.close().await })
             .map_err(|error| host_error(&error))?;
 
-        wait_close(py, &pending)
+        wait_close(py, &pending, native_error)
     }
 
     fn __enter__(slf: PyRef<'_, Self>) -> PyResult<PyRef<'_, Self>> {
-        slf.owner.get().map_err(|error| host_error(&error))?;
+        slf.owner()?;
         Ok(slf)
     }
 
@@ -152,7 +139,7 @@ pub(crate) fn listen(
     public_endpoint: Option<&Bound<'_, PyString>>,
     credentials: Option<&Credentials>,
 ) -> PyResult<Server> {
-    let owner = store.owner.get().map_err(|error| host_error(&error))?;
+    let owner = store.owner()?;
     let mut options = mikrio::ListenOptions::default();
 
     if let Some(host) = host {
@@ -175,14 +162,7 @@ pub(crate) fn listen(
         options = options.credentials(credentials.value.clone());
     }
 
-    let store = owner.store.clone();
-
-    let pending = owner
-        .runtime
-        .submit(async move { store.listen(options).await })
-        .map_err(|error| host_error(&error))?;
-
-    let server = wait(py, pending)?.map_err(|error| native_error(py, &error))?;
+    let server = owner.call(py, |store| async move { store.listen(options).await })?;
 
     Ok(Server {
         owner: ProcessBound::new(Owner {

@@ -838,12 +838,14 @@ await test("objects: uploads read each iterator result field once", async (conte
 await test("objects: a missing async iterator preserves the object and upload part", async (context) => {
   const { store } = await fixture(context);
   const object = { bucket: "bucket", key: "key" };
+
   const source: AsyncIterable<Uint8Array> = {
     // @ts-expect-error A JavaScript producer can forget to return its iterator.
     [Symbol.asyncIterator]: () => undefined,
   };
 
   await store.putObject({ ...object, body: Uint8Array.of(9) });
+
   await assert.rejects(
     store.putObject({ ...object, body: source }),
     code("BodyReadFailed", "NotCommitted"),
@@ -854,6 +856,7 @@ await test("objects: a missing async iterator preserves the object and upload pa
 
   const { uploadId } = await store.createMultipartUpload(object);
   const upload = { ...object, uploadId };
+
   const part = await store.uploadPart({
     ...upload,
     partNumber: 1,
@@ -1009,6 +1012,7 @@ await test("objects: GET signal stays attached through the body and detaches at 
   assert.equal(await body.readChunk({ maxBytes: 1 }), null);
 
   const next = new AbortController();
+
   next.signal.addEventListener(
     "abort",
     (event) => event.stopImmediatePropagation(),

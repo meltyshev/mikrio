@@ -8,9 +8,9 @@ use pyo3::exceptions::{PyAttributeError, PyException, PyTypeError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyIterator};
 
+use crate::runtime::{StoreOwner, wait_mutation, wait_transfer};
 use crate::{
-    Owner, chain_cleanup_error, host_error, mutation_wait, native_error, outputs, storage_error,
-    uncertain_mutation, wait_transfer,
+    chain_cleanup_error, host_error, native_error, outputs, storage_error, uncertain_mutation,
 };
 
 enum Producer<'py> {
@@ -153,7 +153,7 @@ fn byte_view<'py>(value: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
 
 pub(crate) fn put<'py>(
     py: Python<'py>,
-    owner: &Owner,
+    owner: &StoreOwner,
     input: mikrio::PutObjectInput,
     upload: Upload,
     body: &Bound<'py, PyAny>,
@@ -172,7 +172,7 @@ pub(crate) fn put<'py>(
 
 pub(crate) fn part<'py>(
     py: Python<'py>,
-    owner: &Owner,
+    owner: &StoreOwner,
     input: mikrio::UploadPartInput,
     upload: Upload,
     body: &Bound<'py, PyAny>,
@@ -192,7 +192,7 @@ pub(crate) fn part<'py>(
 
 fn execute<'py, T: Send + 'static>(
     py: Python<'py>,
-    owner: &Owner,
+    owner: &StoreOwner,
     work: impl Future<Output = Result<T, mikrio::StorageError>> + Send + 'static,
     upload: Upload,
     body: &Bound<'py, PyAny>,
@@ -217,7 +217,7 @@ fn execute<'py, T: Send + 'static>(
 
 fn pump<'py, T: Send>(
     py: Python<'py>,
-    owner: &Owner,
+    owner: &StoreOwner,
     pending: Pending<Result<T, mikrio::StorageError>>,
     mut transfer: Upload,
     source: &mut Source<'py>,
@@ -249,7 +249,7 @@ fn pump<'py, T: Send>(
                     return Err(cause);
                 }
 
-                let error = match mutation_wait(py, pending)? {
+                let error = match wait_mutation(py, pending)? {
                     Err(error) => native_error(py, &error),
                     Ok(_) => storage_error(py, "BodyReadFailed", "host body producer failed"),
                 };
@@ -260,5 +260,5 @@ fn pump<'py, T: Send>(
         }
     }
 
-    mutation_wait(py, pending)?.map_err(|error| native_error(py, &error))
+    wait_mutation(py, pending)?.map_err(|error| native_error(py, &error))
 }

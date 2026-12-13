@@ -70,6 +70,7 @@ impl Failure {
     pub(crate) fn completed(mut self, mutation: bool) -> Self {
         if mutation {
             self.outcome = Some(MutationOutcome::Committed);
+
             self.message
                 .push_str("; the command committed, do not repeat creation automatically");
         }

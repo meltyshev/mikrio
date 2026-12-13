@@ -69,6 +69,7 @@ pub(super) async fn framing(writer: &Client, reader: &Client) -> Result<(), Fail
     use aws_sdk_s3::error::SdkError;
 
     rejected_put(writer, reader, "retry").await?;
+
     writer
         .put_object()
         .bucket("photos")
@@ -76,12 +77,14 @@ pub(super) async fn framing(writer: &Client, reader: &Client) -> Result<(), Fail
         .body(ByteStream::from_static(b"retry"))
         .send()
         .await?;
+
     let saved = reader
         .get_object()
         .bucket("photos")
         .key("retry")
         .send()
         .await?;
+
     assert!(saved.body.collect().await?.into_bytes().as_ref() == b"retry");
 
     let head = writer
@@ -90,6 +93,7 @@ pub(super) async fn framing(writer: &Client, reader: &Client) -> Result<(), Fail
         .key("head")
         .send()
         .await;
+
     assert!(
         matches!(head, Err(SdkError::ServiceError(error)) if error.raw().status().as_u16() == 503)
     );

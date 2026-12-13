@@ -19,9 +19,11 @@ const TARGET = { Bucket: "photos", Key: "node-transfer" };
 
 function barrier() {
   let resolve = () => {};
+
   const promise = new Promise<void>((release) => {
     resolve = release;
   });
+
   return { promise, resolve };
 }
 
@@ -42,6 +44,7 @@ function fixture(name: string) {
       try {
         const result = await next(arguments_);
         const status = result.output.$metadata.httpStatusCode;
+
         events.push({
           operation,
           stage: "fulfilled",
@@ -65,11 +68,14 @@ function fixture(name: string) {
     const response = await peer.send(
       new GetObjectCommand({ ...TARGET, ChecksumMode: "ENABLED" }),
     );
+
     assert.ok(response.Body);
+
     assert.deepEqual(
       Buffer.from(await response.Body.transformToByteArray()),
       expected,
     );
+
     assert.ok(response.ChecksumCRC32);
   }
 
@@ -77,6 +83,7 @@ function fixture(name: string) {
     const result = await peer.send(
       new ListMultipartUploadsCommand({ Bucket: TARGET.Bucket }),
     );
+
     assert.deepEqual(result.Uploads ?? [], []);
   }
 
@@ -138,7 +145,9 @@ await test("installed native seed and managed clients retain independent readbac
     const result = await s3.send(
       new GetObjectCommand({ Bucket: "photos", Key: key }),
     );
+
     assert.ok(result.Body);
+
     assert.deepEqual(
       Buffer.from(await result.Body.transformToByteArray()),
       expected,
@@ -179,6 +188,7 @@ for (const source of ["Buffer", "Readable", "ReadableStream"] as const) {
           queueSize: 1,
           partSize: PART_BYTES,
         }).done();
+
         assert.deepEqual(
           current.calls,
           delta <= 0
@@ -190,6 +200,7 @@ for (const source of ["Buffer", "Readable", "ReadableStream"] as const) {
                 "CompleteMultipartUpload",
               ],
         );
+
         await current.readback(bytes);
         await current.noParts();
       },
@@ -204,9 +215,11 @@ for (const leavePartsOnError of [false, true]) {
     async () => {
       await using current = fixture(`producer-${String(leavePartsOnError)}`);
       const acknowledged = barrier();
+
       const failure = new Error(
         "owned producer failed after acknowledged part",
       );
+
       let finalized = false;
 
       async function* source() {
@@ -225,6 +238,7 @@ for (const leavePartsOnError of [false, true]) {
         await current.peer.send(
           new PutObjectCommand({ ...TARGET, Body: "predecessor" }),
         );
+
         const upload = new Upload({
           client: current.s3,
           params: { ...TARGET, Body: body },
@@ -232,31 +246,40 @@ for (const leavePartsOnError of [false, true]) {
           queueSize: 1,
           leavePartsOnError,
         });
+
         upload.on("httpUploadProgress", () => acknowledged.resolve());
+
         await assert.rejects(
           upload.done(),
           (error: unknown) => error === failure,
         );
+
         assert.equal(finalized, true);
+
         assert.deepEqual(current.calls, [
           "CreateMultipartUpload",
           "UploadPart",
           ...(leavePartsOnError ? [] : ["AbortMultipartUpload"]),
         ]);
+
         await current.readback(Buffer.from("predecessor"));
 
         if (leavePartsOnError) {
           const uploads = await current.peer.send(
             new ListMultipartUploadsCommand({ Bucket: TARGET.Bucket }),
           );
+
           assert.equal(uploads.Uploads?.length, 1);
           const uploadId = uploads.Uploads?.[0]?.UploadId;
           assert.ok(uploadId);
+
           const parts = await current.peer.send(
             new ListPartsCommand({ ...TARGET, UploadId: uploadId }),
           );
+
           assert.equal(parts.Parts?.length, 1);
           assert.equal(parts.Parts[0]?.Size, PART_BYTES);
+
           await current.peer.send(
             new AbortMultipartUploadCommand({ ...TARGET, UploadId: uploadId }),
           );
@@ -280,25 +303,31 @@ await test(
     await current.peer.send(
       new PutObjectCommand({ ...TARGET, Body: "predecessor" }),
     );
+
     const upload = new Upload({
       client: current.s3,
       params: { ...TARGET, Body: Buffer.alloc(PART_BYTES + 1, "x") },
       partSize: PART_BYTES,
       queueSize: 1,
     });
+
     let abort: Promise<void> | undefined;
+
     upload.on("httpUploadProgress", () => {
       abort ??= upload.abort();
     });
+
     await assert.rejects(upload.done(), { name: "AbortError" });
     assert.ok(abort);
     await abort;
     await current.cleaned;
+
     assert.deepEqual(current.calls, [
       "CreateMultipartUpload",
       "UploadPart",
       "AbortMultipartUpload",
     ]);
+
     await current.readback(Buffer.from("predecessor"));
     await current.noParts();
   },
@@ -320,11 +349,13 @@ await test(
             "UploadId" in result.output &&
               typeof result.output.UploadId === "string",
           );
+
           uploadId = result.output.UploadId;
         }
 
         if (context.commandName === "UploadPartCommand") {
           assert.ok(uploadId);
+
           await current.peer.send(
             new AbortMultipartUploadCommand({ ...TARGET, UploadId: uploadId }),
           );
@@ -338,6 +369,7 @@ await test(
     await current.peer.send(
       new PutObjectCommand({ ...TARGET, Body: "predecessor" }),
     );
+
     await assert.rejects(
       new Upload({
         client: current.s3,
@@ -347,12 +379,14 @@ await test(
       }).done(),
       { name: "NoSuchUpload" },
     );
+
     assert.deepEqual(current.calls, [
       "CreateMultipartUpload",
       "UploadPart",
       "UploadPart",
       "AbortMultipartUpload",
     ]);
+
     await current.readback(Buffer.from("predecessor"));
     await current.noParts();
   },
@@ -379,6 +413,7 @@ await test(
               "UploadId" in result.output &&
                 typeof result.output.UploadId === "string",
             );
+
             uploadId = result.output.UploadId;
           }
 
@@ -391,9 +426,11 @@ await test(
         try {
           const result = await next(arguments_);
 
-          if (
-            current.calls.filter((name) => name === "UploadPart").length === 2
-          ) {
+          const issuedParts = current.calls.filter(
+            (name) => name === "UploadPart",
+          );
+
+          if (issuedParts.length === 2) {
             entered.resolve();
           }
 
@@ -407,12 +444,14 @@ await test(
     );
 
     const content = Buffer.alloc(2 * PART_BYTES + 1, "q");
+
     const pending = new Upload({
       client: current.s3,
       params: { ...TARGET, Body: content },
       partSize: PART_BYTES,
       queueSize: 2,
     }).done();
+
     const settlement = Promise.allSettled([pending]);
 
     context.after(async () => {
@@ -430,16 +469,19 @@ await test(
     try {
       await entered.promise;
       assert.ok(uploadId);
+
       assert.deepEqual(current.calls, [
         "CreateMultipartUpload",
         "UploadPart",
         "UploadPart",
       ]);
+
       assert.equal(maximum, 2);
       release.resolve();
       await pending;
       assert.equal(active, 0);
       assert.equal(maximum, 2);
+
       assert.deepEqual(current.calls, [
         "CreateMultipartUpload",
         "UploadPart",
@@ -447,6 +489,7 @@ await test(
         "UploadPart",
         "CompleteMultipartUpload",
       ]);
+
       await current.readback(content);
       await current.noParts();
     } finally {

@@ -169,6 +169,7 @@ await test("lifecycle: owned nested values, atomic replacement, authority and re
   }
 
   const accountId = (await store.getOwnerInfo()).accountId;
+
   const wrongAccountId =
     accountId === "000000000000" ? "111111111111" : "000000000000";
 

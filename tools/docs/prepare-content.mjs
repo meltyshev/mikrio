@@ -29,10 +29,13 @@ cpSync(new URL("./public/", import.meta.url), resolve(input, "public"), {
 });
 
 function siteLink(source, href) {
-  if (/^(?:[a-z]+:|\/|#)/i.test(href)) return href;
+  if (/^(?:[a-z]+:|\/|#)/i.test(href)) {
+    return href;
+  }
 
   const [path, hash] = href.split("#");
   const target = resolve(dirname(source), path);
+
   if (!existsSync(target)) {
     throw new Error("Missing link " + href + " in " + source);
   }
@@ -51,6 +54,7 @@ function siteLink(source, href) {
   if (target.startsWith(examples + sep) && extname(target) !== ".md") {
     // Keep download URLs independent of the examples' layout in the checkout.
     const filename = basename(target);
+
     if (downloads.has(filename) && downloads.get(filename) !== target) {
       throw new Error("Conflicting example download: " + filename);
     }
@@ -63,18 +67,28 @@ function siteLink(source, href) {
 }
 
 const pages = new Map(repositoryPages);
+
 for (const name of readdirSync(docs, { recursive: true })) {
-  if (name.endsWith(".md")) pages.set(resolve(docs, name), name);
+  if (name.endsWith(".md")) {
+    pages.set(resolve(docs, name), name);
+  }
 }
 
 for (const [source, name] of pages) {
   let markdown = readFileSync(source, "utf8");
   const frontmatter = markdown.match(/^---\n([\s\S]*?)\n---\n+/);
   const data = frontmatter ? parse(frontmatter[1]) : {};
-  if (frontmatter) markdown = markdown.slice(frontmatter[0].length);
+
+  if (frontmatter) {
+    markdown = markdown.slice(frontmatter[0].length);
+  }
 
   const heading = markdown.match(/^# (.+)\n+/);
-  if (!heading) throw new Error("Missing page heading in " + name);
+
+  if (!heading) {
+    throw new Error("Missing page heading in " + name);
+  }
+
   data.title = heading[1];
   markdown = markdown.slice(heading[0].length);
 
@@ -82,7 +96,10 @@ for (const [source, name] of pages) {
   markdown = markdown.replace(
     /^```[^\n]*\n[\s\S]*?^```|\]\(([^)\s]+)\)/gm,
     (match, href) => {
-      if (href) return "](" + siteLink(source, href) + ")";
+      if (href) {
+        return "](" + siteLink(source, href) + ")";
+      }
+
       return match.replace(/^--8<-- "([^"]+)"$/m, (_, path) =>
         readFileSync(resolve(root, path), "utf8").trimEnd(),
       );

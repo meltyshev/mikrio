@@ -81,6 +81,29 @@ impl Connection {
 
         wait_close(&wait)
     }
+
+    pub(crate) fn call<T, F>(&self, operation: impl FnOnce(Store) -> F) -> Result<T, Error>
+    where
+        F: Future<Output = Result<T, mikrio::StorageError>> + Send + 'static,
+        T: Send + 'static,
+    {
+        let pending = self.runtime.submit(operation(self.store.clone()))?;
+        wait(pending)?.map_err(Error::from)
+    }
+
+    pub(crate) fn mutate<T, F>(&self, operation: impl FnOnce(Store) -> F) -> Result<T, Error>
+    where
+        F: Future<Output = Result<T, mikrio::StorageError>> + Send + 'static,
+        T: Send + 'static,
+    {
+        let pending = self.runtime.submit(operation(self.store.clone()))?;
+
+        // Once admitted, a lost host result cannot prove whether publication ran.
+        // Preserve the inner native result and its authoritative mutation outcome.
+        wait(pending)
+            .map_err(|error| error.mutation(MutationOutcome::Unknown))?
+            .map_err(Error::from)
+    }
 }
 
 impl Drop for Connection {
@@ -103,12 +126,6 @@ pub(crate) fn wait<T>(mut pending: Pending<T>) -> Result<T, Error> {
             return Ok(result);
         }
     }
-}
-
-pub(crate) fn wait_mutation<T>(pending: Pending<T>) -> Result<T, Error> {
-    // Once admitted, a lost host result cannot prove whether publication ran.
-    // Preserve the inner native result and its authoritative mutation outcome.
-    wait(pending).map_err(|error| error.mutation(MutationOutcome::Unknown))
 }
 
 pub(crate) fn transfer<F>(runtime: &HostRuntime, future: F) -> Result<F::Output, Error>

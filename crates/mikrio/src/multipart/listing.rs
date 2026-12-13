@@ -55,7 +55,7 @@ impl AbortMultipartUploadInput {
     /// Account assertion without authorization.
     #[must_use]
     pub fn expected_bucket_owner(&self) -> Option<&str> {
-        self.upload.owner.as_deref()
+        self.upload.expected_owner.as_deref()
     }
 }
 
@@ -141,7 +141,7 @@ impl ListPartsInput {
     /// Account assertion without authorization.
     #[must_use]
     pub fn expected_bucket_owner(&self) -> Option<&str> {
-        self.upload.owner.as_deref()
+        self.upload.expected_owner.as_deref()
     }
 
     /// Exclusive original-part-number marker; defaults to zero.
@@ -440,7 +440,7 @@ impl ListMultipartUploadsInputBuilder {
     /// # Errors
     /// Rejects invalid buckets, owners and page bounds.
     pub fn build(self) -> Result<ListMultipartUploadsInput, StorageError> {
-        super::validate_owner(self.expected_bucket_owner.as_deref())?;
+        crate::bucket::validate_owner(self.expected_bucket_owner.as_deref())?;
 
         Ok(ListMultipartUploadsInput {
             bucket: BucketName::parse(&self.bucket).map_err(StorageError::from_object)?,

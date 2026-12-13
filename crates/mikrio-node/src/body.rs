@@ -1,8 +1,6 @@
 //! JavaScript body methods over the shared host cursor owner.
 
-use std::future::{Future, poll_fn};
-use std::pin::pin;
-use std::task::Poll;
+use std::future::Future;
 
 use mikrio_embed::body::{Body, BodyError};
 use mikrio_embed::contain;
@@ -11,7 +9,7 @@ use napi::{Env, Result};
 use napi_derive::napi;
 use tokio::sync::Semaphore;
 
-use crate::{NativeCancellation, host_error, native_error};
+use crate::{NativeCancellation, host_error, native_error, until_canceled};
 
 // Read work is bounded independently of ordinary calls that may wait on guards
 // retained by an existing body. Close continues to bypass both budgets.
@@ -145,31 +143,11 @@ where
     T: ToNapiValue + Send + 'static,
 {
     let cancellation = cancellation.sender.clone();
-    let mut canceled = cancellation.subscribe();
 
     env.spawn_future_with_callback(
         async move {
             let _permit = permit;
-            let _cancellation = cancellation;
-
-            Ok(contain(async move {
-                if *canceled.borrow() {
-                    return None;
-                }
-
-                let mut changed = pin!(canceled.changed());
-                let mut work = pin!(future);
-
-                poll_fn(|context| {
-                    if changed.as_mut().poll(context).is_ready() {
-                        return Poll::Ready(None);
-                    }
-
-                    work.as_mut().poll(context).map(Some)
-                })
-                .await
-            })
-            .await)
+            Ok(contain(until_canceled(cancellation, future)).await)
         },
         |env, result| {
             result

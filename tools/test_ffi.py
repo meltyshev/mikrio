@@ -1,4 +1,4 @@
-"""Compile independent C/C++ consumers against an extracted C distribution."""
+"""Test independent C, C++ and optional Go consumers of an extracted C distribution."""
 
 from __future__ import annotations
 
@@ -158,17 +158,16 @@ def main() -> None:
         print("C/C++ consumer tests passed")
 
         if arguments.go:
-            env["CGO_CFLAGS"] = "-I" + str(installed / "include")
-            env["CGO_LDFLAGS"] = "-L" + str(installed / "lib") + " -lmikrio"
+            include = installed / "include"
+            libraries = installed / "lib"
+            env["CGO_CFLAGS"] = f'"-I{include}"'
+            env["CGO_LDFLAGS"] = f'"-L{libraries}"'
+            command = [arguments.go, "test", "-mod=readonly", "-v"]
 
             if not is_windows:
-                env["CGO_LDFLAGS"] += " -Wl,-rpath," + str(installed / "lib")
+                command.extend(["-ldflags", f'-r "{libraries}"'])
 
-            run(
-                [arguments.go, "test", "-mod=readonly", "-v", "./..."],
-                ROOT / "tests/ffi/go",
-                env,
-            )
+            run([*command, "./..."], ROOT / "tests/ffi/go", env)
 
 
 if __name__ == "__main__":

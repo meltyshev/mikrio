@@ -147,9 +147,7 @@ impl DeleteObjectsInputBuilder {
             ));
         }
 
-        if let Some(owner) = &self.expected_bucket_owner {
-            mikrio_core::access::validate_account_id(owner).map_err(StorageError::from_identity)?;
-        }
+        crate::bucket::validate_owner(self.expected_bucket_owner.as_deref())?;
 
         Ok(DeleteObjectsInput {
             bucket,

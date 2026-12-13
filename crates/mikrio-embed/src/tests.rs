@@ -1,6 +1,27 @@
 use super::*;
 
 #[test]
+fn stop_takes_priority_over_ready_work_on_initial_and_later_polls() {
+    let (stop, mut stopped) = watch::channel(false);
+    let (finish, work) = oneshot::channel();
+    let mut context = Context::from_waker(std::task::Waker::noop());
+    let mut pending = std::pin::pin!(until_stopped(&mut stopped, work));
+    assert!(pending.as_mut().poll(&mut context).is_pending());
+
+    finish.send(()).unwrap();
+    stop.send_replace(true);
+
+    assert!(matches!(
+        pending.as_mut().poll(&mut context),
+        Poll::Ready(None)
+    ));
+
+    let mut late = stop.subscribe();
+    let mut ready = std::pin::pin!(until_stopped(&mut late, std::future::ready(())));
+    assert_eq!(ready.as_mut().poll(&mut context), Poll::Ready(None));
+}
+
+#[test]
 fn bounded_admission_and_canceled_wait_release_capacity() -> Result<(), HostError> {
     let runtime = HostRuntime::start(2)?;
     let first = runtime.submit(std::future::pending::<()>())?;

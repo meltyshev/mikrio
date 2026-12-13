@@ -969,6 +969,7 @@ mod tests {
         format.create_schema(&connection)?;
         let encoded = serde_json::to_vec(&schema(&connection)?)?;
         let actual: [u8; 32] = Sha256::digest(encoded).into();
+
         let expected = crate::values::decode_hex::<32>(
             contract["schema_sha256"]
                 .as_str()

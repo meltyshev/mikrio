@@ -1,6 +1,6 @@
 //! Validated object identity and whole tag sets; construction performs no I/O.
 
-use mikrio_core::object::{ObjectTags, ReadConditions, ReadRequest, Representation};
+use mikrio_core::object::{ObjectTags, ReadRequest};
 
 use crate::{ObjectRef, StorageError, Tag};
 
@@ -10,20 +10,9 @@ fn build_request(
     expected_owner: Option<String>,
 ) -> Result<ReadRequest, StorageError> {
     let (bucket, key) = ObjectRef::new(bucket, key)?.into_core();
+    crate::bucket::validate_owner(expected_owner.as_deref())?;
 
-    if let Some(owner) = &expected_owner {
-        mikrio_core::access::validate_account_id(owner).map_err(StorageError::from_identity)?;
-    }
-
-    Ok(ReadRequest {
-        bucket,
-        key,
-        expected_owner,
-        conditions: ReadConditions::default(),
-        range: None,
-        part_number: None,
-        response: Representation::default(),
-    })
+    Ok(ReadRequest::new(bucket, key, expected_owner))
 }
 
 /// Owned values for [`Store::get_object_tagging`](crate::Store::get_object_tagging).

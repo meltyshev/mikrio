@@ -1,7 +1,7 @@
 //! Sized C administration inputs and detached output views.
 
 use super::{
-    Error, MutationOutcome, OptionalU64, Span, StoreHandle, entry, handles, output, required, sized,
+    Error, MutationOutcome, OptionalU64, Span, StoreHandle, entry, output, required, sized,
 };
 
 #[derive(Default)]
@@ -263,13 +263,7 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_get_owner_info(
         entry(error, None, || {
             let result = output(result)?;
             let owner = required(store)?.0.get()?;
-            let store = owner.store.clone();
-
-            let pending = owner
-                .runtime
-                .submit(async move { store.get_owner_info().await })?;
-
-            let value = handles::wait(pending)??;
+            let value = owner.call(|store| async move { store.get_owner_info().await })?;
             *result = Box::into_raw(Box::new(value));
             Ok(())
         })
@@ -306,13 +300,7 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_create_principal(
             let builder = mikrio::CreatePrincipalInput::builder(input.name.text()?);
             let input = builder.build()?;
 
-            let store = owner.store.clone();
-
-            let pending = owner
-                .runtime
-                .submit(async move { store.create_principal(input).await })?;
-
-            let value = handles::wait_mutation(pending)??;
+            let value = owner.mutate(|store| async move { store.create_principal(input).await })?;
             *result = Box::into_raw(Box::new(value));
             Ok(())
         })
@@ -349,13 +337,7 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_get_principal(
             let builder = mikrio::GetPrincipalInput::builder(input.principal_id.text()?);
             let input = builder.build()?;
 
-            let store = owner.store.clone();
-
-            let pending = owner
-                .runtime
-                .submit(async move { store.get_principal(input).await })?;
-
-            let value = handles::wait(pending)??;
+            let value = owner.call(|store| async move { store.get_principal(input).await })?;
             *result = Box::into_raw(Box::new(value));
             Ok(())
         })
@@ -402,13 +384,9 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_set_principal_enabled(
 
             let input = builder.build()?;
 
-            let store = owner.store.clone();
+            let value =
+                owner.mutate(|store| async move { store.set_principal_enabled(input).await })?;
 
-            let pending = owner
-                .runtime
-                .submit(async move { store.set_principal_enabled(input).await })?;
-
-            let value = handles::wait_mutation(pending)??;
             *result = Box::into_raw(Box::new(value));
             Ok(())
         })
@@ -443,13 +421,7 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_delete_principal(
             let builder = mikrio::DeletePrincipalInput::builder(input.principal_id.text()?);
             let input = builder.build()?;
 
-            let store = owner.store.clone();
-
-            let pending = owner
-                .runtime
-                .submit(async move { store.delete_principal(input).await })?;
-
-            handles::wait_mutation(pending)??;
+            owner.mutate(|store| async move { store.delete_principal(input).await })?;
             Ok(())
         })
     }
@@ -488,13 +460,7 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_put_principal_policy(
 
             let input = builder.build()?;
 
-            let store = owner.store.clone();
-
-            let pending = owner
-                .runtime
-                .submit(async move { store.put_principal_policy(input).await })?;
-
-            handles::wait_mutation(pending)??;
+            owner.mutate(|store| async move { store.put_principal_policy(input).await })?;
             Ok(())
         })
     }
@@ -530,13 +496,9 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_get_principal_policy(
             let builder = mikrio::GetPrincipalPolicyInput::builder(input.principal_id.text()?);
             let input = builder.build()?;
 
-            let store = owner.store.clone();
+            let value =
+                owner.call(|store| async move { store.get_principal_policy(input).await })?;
 
-            let pending = owner
-                .runtime
-                .submit(async move { store.get_principal_policy(input).await })?;
-
-            let value = handles::wait(pending)??;
             *result = Box::into_raw(Box::new(value));
             Ok(())
         })
@@ -571,13 +533,7 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_delete_principal_policy(
             let builder = mikrio::DeletePrincipalPolicyInput::builder(input.principal_id.text()?);
             let input = builder.build()?;
 
-            let store = owner.store.clone();
-
-            let pending = owner
-                .runtime
-                .submit(async move { store.delete_principal_policy(input).await })?;
-
-            handles::wait_mutation(pending)??;
+            owner.mutate(|store| async move { store.delete_principal_policy(input).await })?;
             Ok(())
         })
     }
@@ -613,13 +569,9 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_create_access_key(
             let builder = mikrio::CreateAccessKeyInput::builder(input.principal_id.text()?);
             let input = builder.build()?;
 
-            let store = owner.store.clone();
+            let value =
+                owner.mutate(|store| async move { store.create_access_key(input).await })?;
 
-            let pending = owner
-                .runtime
-                .submit(async move { store.create_access_key(input).await })?;
-
-            let value = handles::wait_mutation(pending)??;
             *result = Box::into_raw(Box::new(value));
             Ok(())
         })
@@ -659,13 +611,7 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_delete_access_key(
 
             let input = builder.build()?;
 
-            let store = owner.store.clone();
-
-            let pending = owner
-                .runtime
-                .submit(async move { store.delete_access_key(input).await })?;
-
-            handles::wait_mutation(pending)??;
+            owner.mutate(|store| async move { store.delete_access_key(input).await })?;
             Ok(())
         })
     }
@@ -713,13 +659,7 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_list_principals(
 
             let input = builder.build()?;
 
-            let store = owner.store.clone();
-
-            let pending = owner
-                .runtime
-                .submit(async move { store.list_principals(input).await })?;
-
-            let value = handles::wait(pending)??;
+            let value = owner.call(|store| async move { store.list_principals(input).await })?;
             *result = Box::into_raw(Box::new(value));
             Ok(())
         })
@@ -769,13 +709,7 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_list_access_keys(
 
             let input = builder.build()?;
 
-            let store = owner.store.clone();
-
-            let pending = owner
-                .runtime
-                .submit(async move { store.list_access_keys(input).await })?;
-
-            let value = handles::wait(pending)??;
+            let value = owner.call(|store| async move { store.list_access_keys(input).await })?;
             *result = Box::into_raw(Box::new(value));
             Ok(())
         })

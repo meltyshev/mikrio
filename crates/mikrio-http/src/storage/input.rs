@@ -288,15 +288,11 @@ pub(super) fn delete(
     }
 
     Ok((
-        ReadRequest {
-            bucket: BucketName::parse(&input.bucket).map_err(|_| s3_error!(InvalidBucketName))?,
-            key: ObjectKey::parse(&input.key).map_err(|_| s3_error!(InvalidArgument))?,
-            expected_owner: input.expected_bucket_owner.clone(),
-            conditions: ReadConditions::default(),
-            range: None,
-            part_number: None,
-            response: mikrio_core::object::Representation::default(),
-        },
+        ReadRequest::new(
+            BucketName::parse(&input.bucket).map_err(|_| s3_error!(InvalidBucketName))?,
+            ObjectKey::parse(&input.key).map_err(|_| s3_error!(InvalidArgument))?,
+            input.expected_bucket_owner.clone(),
+        ),
         condition,
     ))
 }

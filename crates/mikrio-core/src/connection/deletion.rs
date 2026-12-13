@@ -9,7 +9,7 @@ use super::{ADMISSION_TIMEOUT, Command as WorkerCommand, Connection, Operation, 
 use crate::access::HttpIdentity;
 use crate::object::{
     Authority, DeleteObjectProgress, DeleteObjectResult, DeleteObjectsError, DeleteObjectsRequest,
-    ReadConditions, ReadRequest, Representation,
+    ReadRequest,
 };
 use crate::{MutationOutcome, OpenedStore, OperationError, OperationFailure};
 
@@ -274,15 +274,11 @@ pub(super) fn run(command: Command, store: Option<&mut OpenedStore>) {
             .get(command.index)
             .ok_or_else(|| OperationError::new(OperationFailure::IoError).uncommitted())?;
 
-        let request = ReadRequest {
-            bucket: command.request.bucket.clone(),
-            key: object.key.clone(),
-            expected_owner: command.request.expected_owner.clone(),
-            conditions: ReadConditions::default(),
-            range: None,
-            part_number: None,
-            response: Representation::default(),
-        };
+        let request = ReadRequest::new(
+            command.request.bucket.clone(),
+            object.key.clone(),
+            command.request.expected_owner.clone(),
+        );
 
         store
             .database_mut()

@@ -17,17 +17,12 @@ use crate::metadata::receipts::{Receipt, ReceiptPage};
 use crate::metadata::sweep::Progress;
 use crate::{BlobId, Guard, GuardMode, GuardTarget, OpenedStore, OperationError, OperationFailure};
 
-#[cfg(test)]
-mod admission_tests;
 mod observation;
 mod retention;
 mod uploads;
 
 #[cfg(test)]
-mod diagnostic_tests;
-
-#[cfg(test)]
-mod refusal_tests;
+mod tests;
 
 // A blocked host observer can retain one detached delivery, never storage owners.
 static DELIVERY: Semaphore = Semaphore::const_new(1);

@@ -164,10 +164,7 @@ impl GetObjectAttributesInputBuilder {
     /// Rejects invalid identities, repeated/empty selectors and invalid bounds.
     pub fn build(self) -> Result<GetObjectAttributesInput, StorageError> {
         let (bucket, key) = ObjectRef::new(&self.bucket, &self.key)?.into_core();
-
-        if let Some(owner) = &self.expected_bucket_owner {
-            mikrio_core::access::validate_account_id(owner).map_err(StorageError::from_identity)?;
-        }
+        crate::bucket::validate_owner(self.expected_bucket_owner.as_deref())?;
 
         if self.max_parts == 0 || self.part_number_marker > 10_000 {
             return Err(StorageError::from_object(

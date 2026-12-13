@@ -1,8 +1,8 @@
 //! Listener acquisition and detached snapshots follow the ordinary C allocation rules.
 
 use super::{
-    Arc, CloseGate, Error, OptionalU64, ProcessBound, Span, StoreHandle, entry, handles, output,
-    required, sized,
+    Arc, CloseGate, Error, OptionalU64, ProcessBound, Span, StoreHandle, entry, output, required,
+    sized,
 };
 use crate::handles::{Listener, ServerHandle};
 
@@ -87,13 +87,7 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_listen(
             }
 
             let owner = required(store)?.0.get()?;
-            let store = owner.store.clone();
-
-            let server = handles::wait(
-                owner
-                    .runtime
-                    .submit(async move { store.listen(input).await })?,
-            )??;
+            let server = owner.call(|store| async move { store.listen(input).await })?;
 
             *result = Box::into_raw(Box::new(ServerHandle(ProcessBound::new(Listener {
                 runtime: Arc::clone(&owner.runtime),

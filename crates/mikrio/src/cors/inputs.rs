@@ -2,26 +2,10 @@
 
 use mikrio_core::access::BucketAccessRequest;
 use mikrio_core::cors::CorsConfiguration;
-use mikrio_core::object::BucketName;
 
 use super::CorsRule;
 use crate::StorageError;
-
-fn build_request(
-    bucket: &str,
-    expected_owner: Option<String>,
-) -> Result<BucketAccessRequest, StorageError> {
-    let bucket = BucketName::parse(bucket).map_err(StorageError::from_object)?;
-
-    if let Some(account) = &expected_owner {
-        mikrio_core::access::validate_account_id(account).map_err(StorageError::from_identity)?;
-    }
-
-    Ok(BucketAccessRequest {
-        bucket,
-        expected_owner,
-    })
-}
+use crate::bucket::access_request;
 
 /// Owned values for [`Store::put_bucket_cors`](crate::Store::put_bucket_cors). Construction performs no I/O.
 #[derive(Clone, Debug)]
@@ -91,7 +75,7 @@ impl PutBucketCorsInputBuilder {
     /// for a malformed owner assertion.
     /// Every rule and the complete configuration byte budget are validated here.
     pub fn build(self) -> Result<PutBucketCorsInput, StorageError> {
-        let request = build_request(&self.bucket, self.expected_bucket_owner)?;
+        let request = access_request(&self.bucket, self.expected_bucket_owner)?;
 
         let configuration = CorsConfiguration::new(
             self.cors_rules
@@ -158,7 +142,7 @@ impl GetBucketCorsInputBuilder {
     /// Returns `InvalidBucketName` for an invalid name or `InvalidArgument`
     /// for a malformed owner assertion.
     pub fn build(self) -> Result<GetBucketCorsInput, StorageError> {
-        let request = build_request(&self.bucket, self.expected_bucket_owner)?;
+        let request = access_request(&self.bucket, self.expected_bucket_owner)?;
 
         Ok(GetBucketCorsInput { request })
     }
@@ -214,7 +198,7 @@ impl DeleteBucketCorsInputBuilder {
     /// Returns `InvalidBucketName` for an invalid name or `InvalidArgument`
     /// for a malformed owner assertion.
     pub fn build(self) -> Result<DeleteBucketCorsInput, StorageError> {
-        let request = build_request(&self.bucket, self.expected_bucket_owner)?;
+        let request = access_request(&self.bucket, self.expected_bucket_owner)?;
 
         Ok(DeleteBucketCorsInput { request })
     }

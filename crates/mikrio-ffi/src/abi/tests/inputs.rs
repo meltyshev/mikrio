@@ -4,7 +4,7 @@
 use std::mem::{align_of, size_of};
 use std::ptr;
 
-use super::{METADATA_LIMITS, Pair, SizedInput, Span, TAG_LIMITS, pairs, sized};
+use crate::abi::{METADATA_LIMITS, Pair, SizedInput, Span, TAG_LIMITS, pairs, sized};
 
 fn check_sizes<T: SizedInput>(accepted: &[usize]) {
     assert!(align_of::<T>() <= align_of::<u64>());
@@ -39,19 +39,19 @@ fn check_sizes<T: SizedInput>(accepted: &[usize]) {
 
 #[test]
 fn input_sizes_reject_partial_fields_and_required_suffixes() {
-    use super::access_configuration::*;
-    use super::admin::*;
-    use super::cors::*;
-    use super::deletion::DeleteObjectsInput;
-    use super::lifecycle::*;
-    use super::listener::ListenOptions;
-    use super::listing::{ListBucketsInput, ListObjectsInput};
-    use super::multipart::*;
-    use super::object_attributes::GetObjectAttributesInput;
-    use super::object_tagging::{
+    use crate::abi::access_configuration::*;
+    use crate::abi::admin::*;
+    use crate::abi::cors::*;
+    use crate::abi::deletion::DeleteObjectsInput;
+    use crate::abi::lifecycle::*;
+    use crate::abi::listener::ListenOptions;
+    use crate::abi::listing::{ListBucketsInput, ListObjectsInput};
+    use crate::abi::multipart::*;
+    use crate::abi::object_attributes::GetObjectAttributesInput;
+    use crate::abi::object_tagging::{
         DeleteObjectTaggingInput, GetObjectTaggingInput, PutObjectTaggingInput,
     };
-    use super::{BucketInput, DeleteInput, OpenOptions, PutInput, ReadInput};
+    use crate::abi::{BucketInput, DeleteInput, OpenOptions, PutInput, ReadInput};
 
     check_sizes::<OpenOptions>(&[24, 40, 56]);
     check_sizes::<ListenOptions>(&[8, 24, 40, 56, 88]);
@@ -114,7 +114,7 @@ fn input_sizes_reject_partial_fields_and_required_suffixes() {
 
 #[test]
 fn multipart_value_layouts_match_the_c_contract() {
-    use super::multipart::*;
+    use crate::abi::multipart::*;
 
     fn check<T>(expected: usize) {
         assert_eq!(
@@ -123,6 +123,7 @@ fn multipart_value_layouts_match_the_c_contract() {
             "{} size",
             std::any::type_name::<T>()
         );
+
         assert_eq!(
             align_of::<T>(),
             8,
@@ -148,11 +149,11 @@ fn multipart_value_layouts_match_the_c_contract() {
 
 #[test]
 fn omitted_options_are_zeroed_without_reading_the_callers_suffix() {
-    let input = super::OpenOptions {
+    let input = crate::abi::OpenOptions {
         struct_size: 24,
         directory: Span::borrowed("directory"),
         region: Span::borrowed("suffix must not be consumed"),
-        create_if_missing: super::OptionalU64 {
+        create_if_missing: crate::abi::OptionalU64 {
             present: 1,
             reserved: 0,
             value: 2,
@@ -173,13 +174,13 @@ fn omitted_options_are_zeroed_without_reading_the_callers_suffix() {
 fn unknown_nonzero_extensions_and_null_inputs_are_rejected() {
     let mut storage = vec![0_u64; 8192];
     storage[0] = 65_536;
-    let input = storage.as_ptr().cast::<super::OpenOptions>();
+    let input = storage.as_ptr().cast::<crate::abi::OpenOptions>();
 
     // SAFETY: aligned initialized allocation includes the complete extension.
     assert!(unsafe { sized(input) }.is_ok());
 
     storage[8191] = 1;
-    let input = storage.as_ptr().cast::<super::OpenOptions>();
+    let input = storage.as_ptr().cast::<crate::abi::OpenOptions>();
 
     // SAFETY: same complete live allocation, with a nonzero final extension byte.
     let error = unsafe { sized(input) }
@@ -189,7 +190,7 @@ fn unknown_nonzero_extensions_and_null_inputs_are_rejected() {
     assert_eq!(error.code, "InvalidArgument");
 
     // SAFETY: null is explicitly checked without dereferencing it.
-    let error = unsafe { sized::<super::OpenOptions>(ptr::null()) }
+    let error = unsafe { sized::<crate::abi::OpenOptions>(ptr::null()) }
         .err()
         .expect("null input rejects");
 

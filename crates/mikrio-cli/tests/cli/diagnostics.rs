@@ -16,6 +16,7 @@ fn idle_maintenance_failures_are_redacted_on_stderr_and_shutdown_settles() -> Te
         } else {
             "human-store"
         };
+
         let path = directory.path().join(store_name);
 
         test_stores::run(&runtime, async |stores| {

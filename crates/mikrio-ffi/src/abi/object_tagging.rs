@@ -1,8 +1,8 @@
 //! Borrowed tag inputs and detached output views at the C boundary.
 
 use super::{
-    Error, MutationOutcome, Pair, Span, StoreHandle, TAG_LIMITS, entry, handles, output, pairs,
-    required, sized,
+    Error, MutationOutcome, Pair, Span, StoreHandle, TAG_LIMITS, entry, output, pairs, required,
+    sized,
 };
 
 #[derive(Default)]
@@ -96,13 +96,7 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_get_object_tagging(
 
             let input = builder.build()?;
 
-            let store = owner.store.clone();
-
-            let pending = owner
-                .runtime
-                .submit(async move { store.get_object_tagging(input).await })?;
-
-            let value = handles::wait(pending)??;
+            let value = owner.call(|store| async move { store.get_object_tagging(input).await })?;
             *result = Box::into_raw(Box::new(value));
             Ok(())
         })
@@ -153,13 +147,7 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_put_object_tagging(
 
             let input = builder.build()?;
 
-            let store = owner.store.clone();
-
-            let pending = owner
-                .runtime
-                .submit(async move { store.put_object_tagging(input).await })?;
-
-            handles::wait_mutation(pending)??;
+            owner.mutate(|store| async move { store.put_object_tagging(input).await })?;
             Ok(())
         })
     }
@@ -201,13 +189,7 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_delete_object_tagging(
 
             let input = builder.build()?;
 
-            let store = owner.store.clone();
-
-            let pending = owner
-                .runtime
-                .submit(async move { store.delete_object_tagging(input).await })?;
-
-            handles::wait_mutation(pending)??;
+            owner.mutate(|store| async move { store.delete_object_tagging(input).await })?;
             Ok(())
         })
     }

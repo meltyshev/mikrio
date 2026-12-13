@@ -145,6 +145,7 @@ fn busy_port_failure_preserves_committed_bootstrap_without_readiness() -> TestRe
 #[test]
 fn listener_configuration_precedence_and_supplied_secret_redaction() -> TestResult {
     let directory = TestDirectory::new()?;
+
     let mut invocation = command(
         directory.path(),
         &[

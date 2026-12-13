@@ -5,6 +5,8 @@ use crate::{OpenOptions, StorageError, Store};
 /// Private backend response construction, independent of any transport SDK.
 pub mod response;
 
+pub use crate::read_object::into_head_input;
+
 /// Cancel further batch dispatch while waiting for authoritative item settlement.
 ///
 /// # Errors

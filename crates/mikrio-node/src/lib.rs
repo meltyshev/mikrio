@@ -18,9 +18,7 @@ mod upload;
 mod values;
 
 use std::error::Error as _;
-use std::future::{Future, poll_fn};
-use std::pin::pin;
-use std::task::Poll;
+use std::future::Future;
 
 use mikrio::{OpenOptions, Store};
 use mikrio_embed::contain;
@@ -60,6 +58,15 @@ impl Default for NativeCancellation {
     fn default() -> Self {
         Self::new()
     }
+}
+
+// Own the sender through settlement so collecting the JS handle cannot cancel work.
+async fn until_canceled<F: Future>(
+    cancellation: watch::Sender<bool>,
+    future: F,
+) -> Option<F::Output> {
+    let mut canceled = cancellation.subscribe();
+    mikrio_embed::until_stopped(&mut canceled, future).await
 }
 
 #[napi(object, object_from_js = false)]
@@ -163,33 +170,12 @@ pub fn open<'env>(
         .map_err(|_| host_error(*env, "StoreBusy", "native host admission is busy"))?;
 
     let cancellation = cancellation.sender.clone();
-    let mut canceled = cancellation.subscribe();
 
     env.spawn_future_with_callback(
         async move {
             let _permit = permit;
-            // Dropping/collecting the JS cancellation handle is not an abort.
-            // Only an explicit signal change cancels a live acquisition.
-            let _cancellation = cancellation;
-
-            Ok(contain(async move {
-                if *canceled.borrow() {
-                    return None;
-                }
-
-                let mut change = pin!(canceled.changed());
-                let mut work = pin!(mikrio::embedding::open(options));
-
-                poll_fn(|context| {
-                    if change.as_mut().poll(context).is_ready() {
-                        return Poll::Ready(None);
-                    }
-
-                    work.as_mut().poll(context).map(Some)
-                })
-                .await
-            })
-            .await)
+            let future = mikrio::embedding::open(options);
+            Ok(contain(until_canceled(cancellation, future)).await)
         },
         |env, result| {
             let opened = result
@@ -292,31 +278,11 @@ where
         .map_err(|_| entry_error("StoreBusy", "native host admission is busy"))?;
 
     let cancellation = cancellation.sender.clone();
-    let mut canceled = cancellation.subscribe();
 
     env.spawn_future_with_callback(
         async move {
             let _permit = permit;
-            let _cancellation = cancellation;
-
-            Ok(contain(async move {
-                if *canceled.borrow() {
-                    return None;
-                }
-
-                let mut change = pin!(canceled.changed());
-                let mut work = pin!(future);
-
-                poll_fn(|context| {
-                    if change.as_mut().poll(context).is_ready() {
-                        return Poll::Ready(None);
-                    }
-
-                    work.as_mut().poll(context).map(Some)
-                })
-                .await
-            })
-            .await)
+            Ok(contain(until_canceled(cancellation, future)).await)
         },
         move |env, result| {
             let uncertain = |code, message| {

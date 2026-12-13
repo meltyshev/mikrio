@@ -1,26 +1,10 @@
 //! Owned configuration inputs validate names and assertions before dispatch.
 
 use mikrio_core::access::{BucketAccessRequest, Policy};
-use mikrio_core::object::BucketName;
 
 use super::{ObjectOwnership, PublicAccessBlockConfiguration};
 use crate::StorageError;
-
-fn build_request(
-    bucket: &str,
-    expected_owner: Option<String>,
-) -> Result<BucketAccessRequest, StorageError> {
-    let bucket = BucketName::parse(bucket).map_err(StorageError::from_object)?;
-
-    if let Some(account) = &expected_owner {
-        mikrio_core::access::validate_account_id(account).map_err(StorageError::from_identity)?;
-    }
-
-    Ok(BucketAccessRequest {
-        bucket,
-        expected_owner,
-    })
-}
+use crate::bucket::access_request;
 
 /// Owned values for [`Store::put_bucket_policy`](crate::Store::put_bucket_policy). Construction performs no I/O.
 #[derive(Clone)]
@@ -95,7 +79,7 @@ impl PutBucketPolicyInputBuilder {
     /// Policy envelope size, depth and duplicate members are checked here;
     /// account-dependent policy semantics are validated at execution.
     pub fn build(self) -> Result<PutBucketPolicyInput, StorageError> {
-        let request = build_request(&self.bucket, self.expected_bucket_owner)?;
+        let request = access_request(&self.bucket, self.expected_bucket_owner)?;
 
         Policy::validate_envelope(&self.document).map_err(StorageError::from_policy)?;
 
@@ -165,7 +149,7 @@ impl GetBucketPolicyInputBuilder {
     /// Returns `InvalidBucketName` for an invalid name or `InvalidArgument`
     /// for a malformed owner assertion.
     pub fn build(self) -> Result<GetBucketPolicyInput, StorageError> {
-        let request = build_request(&self.bucket, self.expected_bucket_owner)?;
+        let request = access_request(&self.bucket, self.expected_bucket_owner)?;
 
         Ok(GetBucketPolicyInput { request })
     }
@@ -221,7 +205,7 @@ impl DeleteBucketPolicyInputBuilder {
     /// Returns `InvalidBucketName` for an invalid name or `InvalidArgument`
     /// for a malformed owner assertion.
     pub fn build(self) -> Result<DeleteBucketPolicyInput, StorageError> {
-        let request = build_request(&self.bucket, self.expected_bucket_owner)?;
+        let request = access_request(&self.bucket, self.expected_bucket_owner)?;
 
         Ok(DeleteBucketPolicyInput { request })
     }
@@ -277,7 +261,7 @@ impl GetBucketPolicyStatusInputBuilder {
     /// Returns `InvalidBucketName` for an invalid name or `InvalidArgument`
     /// for a malformed owner assertion.
     pub fn build(self) -> Result<GetBucketPolicyStatusInput, StorageError> {
-        let request = build_request(&self.bucket, self.expected_bucket_owner)?;
+        let request = access_request(&self.bucket, self.expected_bucket_owner)?;
 
         Ok(GetBucketPolicyStatusInput { request })
     }
@@ -345,7 +329,7 @@ impl PutPublicAccessBlockInputBuilder {
     /// Returns `InvalidBucketName` for an invalid name or `InvalidArgument`
     /// for a malformed owner assertion.
     pub fn build(self) -> Result<PutPublicAccessBlockInput, StorageError> {
-        let request = build_request(&self.bucket, self.expected_bucket_owner)?;
+        let request = access_request(&self.bucket, self.expected_bucket_owner)?;
 
         Ok(PutPublicAccessBlockInput {
             request,
@@ -404,7 +388,7 @@ impl GetPublicAccessBlockInputBuilder {
     /// Returns `InvalidBucketName` for an invalid name or `InvalidArgument`
     /// for a malformed owner assertion.
     pub fn build(self) -> Result<GetPublicAccessBlockInput, StorageError> {
-        let request = build_request(&self.bucket, self.expected_bucket_owner)?;
+        let request = access_request(&self.bucket, self.expected_bucket_owner)?;
 
         Ok(GetPublicAccessBlockInput { request })
     }
@@ -460,7 +444,7 @@ impl DeletePublicAccessBlockInputBuilder {
     /// Returns `InvalidBucketName` for an invalid name or `InvalidArgument`
     /// for a malformed owner assertion.
     pub fn build(self) -> Result<DeletePublicAccessBlockInput, StorageError> {
-        let request = build_request(&self.bucket, self.expected_bucket_owner)?;
+        let request = access_request(&self.bucket, self.expected_bucket_owner)?;
 
         Ok(DeletePublicAccessBlockInput { request })
     }
@@ -528,7 +512,7 @@ impl PutBucketOwnershipControlsInputBuilder {
     /// Returns `InvalidBucketName` for an invalid name or `InvalidArgument`
     /// for a malformed owner assertion.
     pub fn build(self) -> Result<PutBucketOwnershipControlsInput, StorageError> {
-        let request = build_request(&self.bucket, self.expected_bucket_owner)?;
+        let request = access_request(&self.bucket, self.expected_bucket_owner)?;
 
         Ok(PutBucketOwnershipControlsInput {
             request,
@@ -587,7 +571,7 @@ impl GetBucketOwnershipControlsInputBuilder {
     /// Returns `InvalidBucketName` for an invalid name or `InvalidArgument`
     /// for a malformed owner assertion.
     pub fn build(self) -> Result<GetBucketOwnershipControlsInput, StorageError> {
-        let request = build_request(&self.bucket, self.expected_bucket_owner)?;
+        let request = access_request(&self.bucket, self.expected_bucket_owner)?;
 
         Ok(GetBucketOwnershipControlsInput { request })
     }
@@ -643,7 +627,7 @@ impl GetBucketAclInputBuilder {
     /// Returns `InvalidBucketName` for an invalid name or `InvalidArgument`
     /// for a malformed owner assertion.
     pub fn build(self) -> Result<GetBucketAclInput, StorageError> {
-        let request = build_request(&self.bucket, self.expected_bucket_owner)?;
+        let request = access_request(&self.bucket, self.expected_bucket_owner)?;
 
         Ok(GetBucketAclInput { request })
     }

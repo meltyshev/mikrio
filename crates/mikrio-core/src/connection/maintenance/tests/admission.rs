@@ -1,21 +1,13 @@
 //! Real queue pressure and SQLite authorization refusal preserve cleanup authority.
 
 use super::*;
-use crate::connection::Connection;
-use crate::integrity::{PutIntegrity, PutIntegrityInput};
-use crate::object::{
-    BucketName, ObjectKey, PutRequest, ReadConditions, ReadConditionsInput, ReadRequest,
-    Representation, UserMetadata, WriteConditions,
-};
-use crate::test_directory::TestDirectory;
 use crate::test_process as process;
-use std::io::{self, BufRead as _, Write as _};
+use std::io::{BufRead as _, Write as _};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize};
 use tokio::sync::mpsc::{OwnedPermit, Sender};
 
-type TestResult = Result<(), Box<dyn std::error::Error>>;
-const CHILD: &str = "connection::maintenance::admission_tests::queue_pressure_child";
+const CHILD: &str = "connection::maintenance::tests::admission::queue_pressure_child";
 
 struct Pressure {
     sender: Sender<WorkerCommand>,
@@ -25,48 +17,6 @@ struct Pressure {
 }
 
 static PRESSURE: Mutex<Option<Pressure>> = Mutex::new(None);
-
-fn runtime() -> io::Result<tokio::runtime::Runtime> {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-}
-
-fn put() -> PutRequest {
-    PutRequest {
-        bucket: BucketName::parse("attachments").unwrap(),
-        key: ObjectKey::parse("selected").unwrap(),
-        expected_owner: None,
-        content_length: None,
-        representation: Representation::default(),
-        metadata: UserMetadata::default(),
-        tags: None,
-        integrity: PutIntegrity::new(PutIntegrityInput::default()).unwrap(),
-        conditions: WriteConditions::new(None, None).unwrap(),
-    }
-}
-
-fn read() -> ReadRequest {
-    ReadRequest {
-        bucket: BucketName::parse("attachments").unwrap(),
-        key: ObjectKey::parse("selected").unwrap(),
-        expected_owner: None,
-        conditions: ReadConditions::new(ReadConditionsInput::default()).unwrap(),
-        range: None,
-        part_number: None,
-        response: Representation::default(),
-    }
-}
-
-fn pause(connection: &Connection, value: bool) {
-    connection
-        .owner
-        .state
-        .context
-        .test_hooks
-        .pause_maintenance
-        .store(value, Ordering::SeqCst);
-}
 
 fn saturate(point: &str) -> io::Result<()> {
     if point != "gc.selected" {
@@ -129,7 +79,7 @@ fn queue_pressure_child() -> TestResult {
 
     runtime()?.block_on(async {
         let connection = Connection::open(path.clone(), None).await?;
-        pause(&connection, true);
+        connection.pause_maintenance();
 
         connection
             .create_bucket(BucketName::parse("attachments")?)
@@ -250,7 +200,7 @@ fn scheduler_reports_real_checkpoint_refusal_and_preserves_acknowledged_object()
     runtime()?.block_on(async {
         let path = directory.path().join("store");
         let connection = Connection::open(path.clone(), None).await?;
-        pause(&connection, true);
+        connection.pause_maintenance();
 
         connection
             .create_bucket(BucketName::parse("attachments")?)
@@ -286,23 +236,7 @@ fn scheduler_reports_real_checkpoint_refusal_and_preserves_acknowledged_object()
 
         response.await??;
         let receiver = connection.owner.state.context.diagnostics.receiver();
-        pause(&connection, false);
-        connection.owner.state.context.wake_maintenance.notify_one();
-
-        let diagnostic = tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                if let Some((diagnostic, _)) = receiver.take()
-                    && diagnostic.failure() == Some("io")
-                {
-                    return diagnostic;
-                }
-
-                tokio::time::sleep(Duration::from_millis(2)).await;
-            }
-        })
-        .await?;
-
-        pause(&connection, true);
+        let diagnostic = run_until_failure(&connection, &receiver, "io").await?;
         assert!(hits.load(Ordering::SeqCst) >= 1);
         assert_eq!(diagnostic.work(), Work::Cleanup);
 

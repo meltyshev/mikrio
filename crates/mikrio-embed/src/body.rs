@@ -2,15 +2,14 @@
 //! commands. A collection retains the read claim across separate host copies.
 
 use std::fmt;
-use std::future::{Future, poll_fn};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::task::Poll;
 
-use mikrio::{ObjectBody, StorageError};
+use mikrio::{GetObjectOutput, HeadObjectOutput, ObjectBody, StorageError};
 use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::chunks::CHUNK_BYTES;
+use crate::until_stopped;
 
 /// Host ownership failures remain distinct from native storage failures.
 #[derive(Debug)]
@@ -91,16 +90,21 @@ enum Command {
     },
 }
 
+/// Transfer a fresh GET cursor to its current executor and detach the response
+/// metadata. The collection bound starts at the selected range or part length.
+///
+/// # Panics
+/// Panics when called outside a Tokio runtime.
+#[must_use]
+pub fn split_get(output: GetObjectOutput) -> (HeadObjectOutput, Body) {
+    let (facts, body) = mikrio::embedding::split_get(output);
+    let cursor = Body::new(body, facts.content_length());
+
+    (facts, cursor)
+}
+
 impl Body {
-    /// Transfer a native body on its current executor. One bounded command task
-    /// owns it and services repeated close attempts until the last host handle
-    /// drops. No foreign object enters the task.
-    /// `length` must be the body's exact remaining byte length.
-    ///
-    /// # Panics
-    /// Panics when called outside a Tokio runtime.
-    #[must_use]
-    pub fn new(body: ObjectBody, length: u64) -> Self {
+    fn new(body: ObjectBody, length: u64) -> Self {
         let (commands, receiver) = mpsc::channel(1);
         let (stop, stopped) = watch::channel(false);
         let remaining_bytes = Arc::new(AtomicU64::new(length));
@@ -246,28 +250,6 @@ impl Drop for Reading {
 
         self.body.0.is_reading.store(false, Ordering::Release);
     }
-}
-
-async fn until_stopped<T>(
-    stopped: &mut watch::Receiver<bool>,
-    future: impl Future<Output = T>,
-) -> Option<T> {
-    if *stopped.borrow() {
-        return None;
-    }
-
-    let mut future = std::pin::pin!(future);
-    let mut changed = std::pin::pin!(stopped.changed());
-
-    poll_fn(|context| {
-        // A ready stop signal wins before another poll can advance the cursor.
-        if changed.as_mut().poll(context).is_ready() {
-            return Poll::Ready(None);
-        }
-
-        future.as_mut().poll(context).map(Some)
-    })
-    .await
 }
 
 async fn drive(

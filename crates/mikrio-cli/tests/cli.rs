@@ -212,6 +212,7 @@ fn invalid_grammar_is_structured_and_never_opens_storage() -> TestResult {
     ] {
         let output = run(directory.path(), &arguments)?;
         error(&output, 2, "arguments", "InvalidArgument")?;
+
         assert!(
             !directory.path().join("store").exists(),
             "effects for {arguments:?}"
@@ -219,6 +220,7 @@ fn invalid_grammar_is_structured_and_never_opens_storage() -> TestResult {
     }
 
     let output = run(directory.path(), &["--json"])?;
+
     assert!(
         error(&output, 2, "arguments", "InvalidArgument")?
             .get("command")

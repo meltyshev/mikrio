@@ -74,9 +74,11 @@ fn reserved_stored_tags_are_refused_without_mutation_after_reopen() -> TestResul
     // The SQL envelope permits this JSON; the format's typed decoder must
     // reject the forbidden key without rewriting or deleting its evidence.
     let encoded = r#"{"AWS:reserved":"preserve"}"#;
+
     database
         .connection
         .execute("UPDATE objects SET tags_json = ?1", [encoded])?;
+
     close(database)?;
 
     let mut reopened = MetadataDatabase::open(

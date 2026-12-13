@@ -32,8 +32,10 @@ int main(int argc, char **argv) {
 
   if (mikrio_v1_store_info(store, &info, &error) == 0) {
     mikrio_v1_info_view_t view = mikrio_v1_info_view(info);
+
     printf("Region: %.*s\n", (int)view.region.len,
            (const char *)view.region.data);
+
     mikrio_v1_info_release(info);
   } else {
     result = report_error(error);

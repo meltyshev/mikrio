@@ -19,7 +19,7 @@ struct Upload {
     object: ObjectRef,
     token: String,
     id: mikrio_core::UploadId,
-    owner: Option<String>,
+    expected_owner: Option<String>,
 }
 
 impl Upload {
@@ -27,17 +27,17 @@ impl Upload {
         bucket: &str,
         key: &str,
         token: String,
-        owner: Option<String>,
+        expected_owner: Option<String>,
     ) -> Result<Self, StorageError> {
         let object = ObjectRef::new(bucket, key)?;
         let upload_id = mikrio_core::UploadId::decode(&token).map_err(StorageError::from_value)?;
-        validate_owner(owner.as_deref())?;
+        crate::bucket::validate_owner(expected_owner.as_deref())?;
 
         Ok(Self {
             object,
             token,
             id: upload_id,
-            owner,
+            expected_owner,
         })
     }
 
@@ -48,15 +48,7 @@ impl Upload {
             bucket,
             key,
             upload_id: self.id,
-            expected_owner: self.owner,
+            expected_owner: self.expected_owner,
         }
     }
-}
-
-fn validate_owner(value: Option<&str>) -> Result<(), StorageError> {
-    if let Some(value) = value {
-        mikrio_core::access::validate_account_id(value).map_err(StorageError::from_identity)?;
-    }
-
-    Ok(())
 }

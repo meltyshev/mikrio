@@ -211,7 +211,7 @@ impl CompleteMultipartUploadInput {
     /// Account assertion.
     #[must_use]
     pub fn expected_bucket_owner(&self) -> Option<&str> {
-        self.upload.owner.as_deref()
+        self.upload.expected_owner.as_deref()
     }
 
     /// Ascending selected parts.

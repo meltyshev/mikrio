@@ -74,6 +74,7 @@ if (process.argv[2] === "inspect") {
     });
 
     const principal = await store.createPrincipal({ name: "sdk-app" });
+
     const policy: unknown = JSON.parse(
       await readFile(
         new URL("./sdk-listener-policy.json", import.meta.url),
@@ -89,6 +90,7 @@ if (process.argv[2] === "inspect") {
     const key = await store.createAccessKey({
       principalId: principal.principalId,
     });
+
     process.stdout.write("mikrio_prepared\n");
     const first = await store.listen({ host: "127.0.0.1", port: 0 });
     resources.defer(() => first.close());

@@ -85,6 +85,7 @@ fn conditional_put_rechecks_the_peer_generation_at_publication() -> TestResult {
 
         let mut writer =
             process::Probe::start(&path, "match-current:commit_fence.entered", WRITER)?;
+
         assert_eq!(writer.observation_async().await?, "CHECKPOINT");
 
         connection
@@ -130,8 +131,10 @@ fn put_and_delete_commit_orders_preserve_selected_bytes_after_unknown_delivery()
                 .await?;
 
             let (_, mut original) = connection.get_object(read("selected")).await?;
+
             let mut writer =
                 process::Probe::start(&path, "ordered-unknown:commit_fence.entered", WRITER)?;
+
             assert_eq!(writer.observation_async().await?, "CHECKPOINT");
 
             if delete_first {
@@ -206,6 +209,7 @@ fn conditional_delete_and_replacement_observe_both_commit_orders() -> TestResult
 
             let mut writer =
                 process::Probe::start(&path, "ordered-unknown:commit_fence.entered", WRITER)?;
+
             assert_eq!(writer.observation_async().await?, "CHECKPOINT");
 
             if delete_first {

@@ -2,10 +2,8 @@
 
 use super::{MetadataDatabase, access, layout, object};
 use crate::object::{
-    Attribute, AttributesRequest, Authority, ReadConditions, ReadRequest, Representation,
-    StoredAttributes, StoredPartPage,
+    Attribute, AttributesRequest, Authority, ReadRequest, StoredAttributes, StoredPartPage,
 };
-
 use crate::{OperationError, OperationFailure};
 
 impl MetadataDatabase {
@@ -18,15 +16,11 @@ impl MetadataDatabase {
             return Err(OperationError::new(OperationFailure::InvalidArgument));
         }
 
-        let resource = ReadRequest {
-            bucket: request.bucket.clone(),
-            key: request.key.clone(),
-            expected_owner: request.expected_owner.clone(),
-            conditions: ReadConditions::default(),
-            range: None,
-            part_number: None,
-            response: Representation::default(),
-        };
+        let resource = ReadRequest::new(
+            request.bucket.clone(),
+            request.key.clone(),
+            request.expected_owner.clone(),
+        );
 
         self.read(|tx| {
             let bucket_id = access::bucket(

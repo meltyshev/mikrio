@@ -1,8 +1,6 @@
 //! Object tag subresources validate complete envelopes before shared transactions.
 
-use mikrio_core::object::{
-    BucketName, ObjectKey, ObjectTags, ReadConditions, ReadRequest, Representation,
-};
+use mikrio_core::object::{BucketName, ObjectKey, ObjectTags, ReadRequest};
 use s3s::{S3Request, S3Response, S3Result, dto, s3_error};
 
 use super::{Dispatch, Storage, identity, integrity::Integrity};
@@ -31,15 +29,11 @@ fn request<T>(
         return Err(s3_error!(NotImplemented));
     }
 
-    Ok(ReadRequest {
-        bucket: BucketName::parse(bucket).map_err(|_| s3_error!(InvalidBucketName))?,
-        key: ObjectKey::parse(key).map_err(|_| s3_error!(InvalidArgument))?,
-        expected_owner: crate::access::expected_owner(&request.headers)?.map(str::to_owned),
-        conditions: ReadConditions::default(),
-        range: None,
-        part_number: None,
-        response: Representation::default(),
-    })
+    Ok(ReadRequest::new(
+        BucketName::parse(bucket).map_err(|_| s3_error!(InvalidBucketName))?,
+        ObjectKey::parse(key).map_err(|_| s3_error!(InvalidArgument))?,
+        crate::access::expected_owner(&request.headers)?.map(str::to_owned),
+    ))
 }
 
 pub(super) async fn put(

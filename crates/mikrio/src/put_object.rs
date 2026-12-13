@@ -348,11 +348,7 @@ impl PutObjectInputBuilder {
     /// execution, with their own operation errors and mutation outcomes.
     pub fn build(self) -> Result<PutObjectInput, StorageError> {
         let object = ObjectRef::new(&self.bucket, &self.key)?;
-
-        if let Some(account) = &self.expected_bucket_owner {
-            mikrio_core::access::validate_account_id(account)
-                .map_err(StorageError::from_identity)?;
-        }
+        crate::bucket::validate_owner(self.expected_bucket_owner.as_deref())?;
 
         let content_length = self
             .content_length
