@@ -1,9 +1,10 @@
 """Check the locked Maven Central and NuGet test inputs before compilation."""
 
-import concurrent.futures
 import datetime
 import email.utils
 import json
+import time
+import urllib.error
 import urllib.request
 from xml.etree import ElementTree
 
@@ -11,6 +12,51 @@ from tools.artifacts import ROOT
 from tools.dependencies import MINIMUM_RELEASE_AGE
 
 SDK = ROOT / "tests/sdk"
+RETRY_BUDGET_SECONDS = 120.0
+
+
+def retry_delay(value: str | None, fallback: int) -> float:
+    """Retry-After can be a number of seconds or an HTTP date."""
+    if not value:
+        return fallback
+
+    try:
+        if value.isdecimal():
+            return int(value)
+        return email.utils.parsedate_to_datetime(value).timestamp() - time.time()
+    except (ValueError, OverflowError):
+        return fallback
+
+
+def check_releases(packages: list[tuple[str, str, str]]) -> None:
+    # Keep one request in flight and bound the wait across the entire audit.
+    remaining = RETRY_BUDGET_SECONDS
+    for package in packages:
+        for backoff in (5, 10, 20, None):
+            try:
+                check_package(package)
+                break
+            except (ConnectionResetError, urllib.error.HTTPError) as error:
+                retry_after = None
+                if isinstance(error, urllib.error.HTTPError):
+                    error.close()
+                    if error.code != 429:
+                        raise
+                    retry_after = error.headers.get("Retry-After")
+
+                if backoff is None:
+                    raise
+
+                delay = max(1, retry_delay(retry_after, backoff))
+                if delay > remaining:
+                    raise
+
+                remaining -= delay
+                print(
+                    f"Retrying {package[0]} metadata for {package[1]} in {delay:g}s",
+                    flush=True,
+                )
+                time.sleep(delay)
 
 
 def check_package(package: tuple[str, str, str]) -> None:
@@ -60,8 +106,7 @@ def main() -> None:
         name = f"{component.attrib['group']}:{component.attrib['name']}"
         packages.append(("Maven", name, component.attrib["version"]))
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
-        list(executor.map(check_package, packages))
+    check_releases(packages)
 
     queries = [
         {"package": {"ecosystem": ecosystem, "name": name}, "version": version}

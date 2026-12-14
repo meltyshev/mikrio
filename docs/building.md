@@ -168,9 +168,11 @@ Outputs go to `dist/`; `--output` selects another directory. `--target` accepts
 the five triples in the [support guide](../SUPPORT.md#platforms). The
 appropriate linker, SDK, and target toolchain must be installed; specifying a
 target does not provision a cross-compiler or establish native execution.
-Windows C packaging runs in the MSVC developer environment to generate the
-import library for `mikrio.dll`. The DLL export-name column must match the
-public header exactly; alias annotations are not additional exported names.
+
+On Windows, the C packager builds a Rust static library and uses MSVC to link
+`mikrio.dll` and its import library from the declarations in `mikrio.h`. This
+keeps dependency functions out of the public interface. The packager checks the
+final DLL export names against the header, ignoring alias annotations.
 Mismatches report the export table and missing or unexpected symbols.
 
 For changes to Linux packaging, build wheels in the target manylinux environment

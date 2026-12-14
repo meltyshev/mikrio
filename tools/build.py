@@ -155,10 +155,12 @@ def package_rust(output: Path, offline: bool) -> None:
     )
 
 
-def build_native(kind: str, target: str, offline: bool) -> tuple[Path, Path]:
+def build_native(
+    kind: str, target: str, offline: bool, *, windows_ffi_libs: Path | None = None
+) -> tuple[Path, Path]:
     command = [
         "cargo",
-        "build",
+        "rustc" if windows_ffi_libs is not None else "build",
         "-p",
         "mikrio-" + kind,
         "--release",
@@ -171,6 +173,24 @@ def build_native(kind: str, target: str, offline: bool) -> tuple[Path, Path]:
 
     if target != host_target():
         command.extend(["--target", target])
+
+    suffixes: tuple[str, ...] = (".dylib", ".so", ".dll")
+    if windows_ffi_libs is not None:
+        # A cdylib would export no_mangle functions from Rust dependencies.
+        # AWS-LC's C objects also request exports independently of the .def
+        # file. Suppress dllexport only for that static library, keeping the
+        # jitterentropy implementation and DLL imports intact.
+        suffixes = (".lib",)
+        command.extend(
+            [
+                "--lib",
+                "--crate-type=staticlib",
+                "--config",
+                'env.AWS_LC_SYS_CFLAGS="-Ddllexport="',
+                "--",
+                f"--print=native-static-libs={windows_ffi_libs}",
+            ]
+        )
 
     output = run(command)
     records = [json.loads(line) for line in output.splitlines() if line.startswith("{")]
@@ -188,9 +208,7 @@ def build_native(kind: str, target: str, offline: bool) -> tuple[Path, Path]:
             candidates.append(Path(item["executable"]))
         elif kind != "cli":
             candidates.extend(
-                Path(name)
-                for name in item["filenames"]
-                if name.endswith((".dylib", ".so", ".dll"))
+                Path(name) for name in item["filenames"] if name.endswith(suffixes)
             )
 
     if len(candidates) != 1:
@@ -238,47 +256,66 @@ def build_cli(
 def build_ffi(
     output: Path, target: str, matrix: str, version: str, offline: bool
 ) -> None:
-    native, runtime = build_native("ffi", target, offline)
-
     with tempfile.TemporaryDirectory(prefix="mikrio-ffi-") as temporary:
         stage = Path(temporary)
         (stage / "lib").mkdir()
         (stage / "include").mkdir()
         image, _ = library_names(matrix)
-        retain_native(native, stage / "lib" / image, runtime=runtime)
-
         shutil.copy2(
             ROOT / "crates/mikrio-ffi/include/mikrio.h", stage / "include/mikrio.h"
         )
 
         if matrix == "windows-x86_64":
-            symbols = read_windows_exports(native, stage / "include/mikrio.h")
-            definition = stage / "mikrio.def"
-
-            definition.write_text(
-                'LIBRARY "mikrio.dll"\nEXPORTS\n' + "\n".join(symbols) + "\n",
-                encoding="utf-8",
-                newline="\n",
-            )
-
-            run(
-                [
-                    "lib.exe",
-                    "/nologo",
-                    "/machine:x64",
-                    "/def:" + str(definition),
-                    "/out:" + str(stage / "lib/mikrio.lib"),
-                ]
-            )
+            native, runtime = build_windows_ffi(stage, target, offline)
         else:
+            native, runtime = build_native("ffi", target, offline)
             stage_link(stage / "lib", matrix)
 
+        retain_native(native, stage / "lib" / image, runtime=runtime)
         write_package_documents(stage, target, "ffi", offline)
         package_ffi(stage, output, build_metadata(version, target, matrix))
 
 
-def read_windows_exports(native: Path, header: Path) -> list[str]:
-    """Verify the DLL export names before generating its import library."""
+def build_windows_ffi(stage: Path, target: str, offline: bool) -> tuple[Path, Path]:
+    """Link the DLL and its import library from the same public declarations."""
+    header = (stage / "include/mikrio.h").read_text(encoding="utf-8")
+    declared = set(re.findall(r"\b(mikrio_v1_\w+)\s*\(", header))
+    if not declared:
+        raise ValueError("no C exports declared in mikrio.h")
+
+    definition = stage / "mikrio.def"
+    definition.write_text(
+        'LIBRARY "mikrio.dll"\nEXPORTS\n' + "\n".join(sorted(declared)) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    # Use rustc's ordered native libraries and this build's SQLite import library.
+    libraries = stage / "native-libs.rsp"
+    archive, runtime = build_native("ffi", target, offline, windows_ffi_libs=libraries)
+    native = stage / "mikrio.dll"
+
+    run(
+        [
+            "link.exe",
+            "/nologo",
+            "/dll",
+            "/machine:x64",
+            "/opt:ref,icf",
+            "/def:" + str(definition),
+            "/out:" + str(native),
+            "/implib:" + str(stage / "lib/mikrio.lib"),
+            "/libpath:" + str(runtime.parent),
+            str(archive),
+            "@" + str(libraries),
+        ]
+    )
+    verify_windows_exports(native, declared)
+    return native, runtime
+
+
+def verify_windows_exports(native: Path, declared: set[str]) -> None:
+    """Verify the final DLL export names against the public header."""
     exported = run(["dumpbin.exe", "/nologo", "/exports", str(native)])
 
     # Read the name column, before any alias or debug-symbol annotation.
@@ -286,10 +323,6 @@ def read_windows_exports(native: Path, header: Path) -> list[str]:
         r"^[ \t]+\d+[ \t]+[0-9A-Fa-f]+[ \t]+[0-9A-Fa-f]+[ \t]+(\S+)",
         exported,
         re.M,
-    )
-
-    declared = set(
-        re.findall(r"\b(mikrio_v1_\w+)\s*\(", header.read_text(encoding="utf-8"))
     )
 
     # Account for every entry, including unnamed or unparsed exports.
@@ -302,15 +335,15 @@ def read_windows_exports(native: Path, header: Path) -> list[str]:
         )
     ]
 
+    exported_names = set(symbols)
     if (
-        not declared
-        or set(symbols) != declared
+        exported_names != declared
         or len(symbols) != len(declared)
         or reported_counts != [len(declared), len(declared)]
     ):
         print(exported, end="", file=sys.stderr)
-        missing = sorted(declared - set(symbols))
-        unexpected = sorted(set(symbols) - declared)
+        missing = sorted(declared - exported_names)
+        unexpected = sorted(exported_names - declared)
 
         raise ValueError(
             "C export table differs from the public header: "
@@ -318,8 +351,6 @@ def read_windows_exports(native: Path, header: Path) -> list[str]:
             f"expected_count={len(declared)}, parsed_count={len(symbols)}, "
             f"reported_counts={reported_counts}"
         )
-
-    return sorted(symbols)
 
 
 def build_node(

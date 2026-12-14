@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import shutil
 import subprocess
 import tempfile
@@ -21,13 +22,86 @@ class WindowsExportTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        self.header = self.root / "mikrio.h"
+        self.declared = {"mikrio_v1_first", "mikrio_v1_second"}
+        self.dll = self.root / "mikrio.dll"
 
-        self.header.write_text(
-            "void mikrio_v1_first(void);\nvoid mikrio_v1_second(void);\n",
+    def test_windows_link_uses_header_exports_and_checks_the_final_dll(self) -> None:
+        target = "x86_64-pc-windows-msvc"
+        header = self.root / "include/mikrio.h"
+        header.parent.mkdir()
+        header.write_text(
+            "void mikrio_v1_second(void);\nvoid mikrio_v1_first(void);\n",
             encoding="utf-8",
-            newline="\n",
         )
+        runtime = self.root / "sqlite/mikrio_sqlite3.dll"
+        runtime.parent.mkdir()
+        runtime.touch()
+        archive = self.root / "mikrio_ffi.lib"
+        libraries = self.root / "native-libs.rsp"
+        definition = self.root / "mikrio.def"
+        records = [
+            {
+                "reason": "build-script-executed",
+                "package_id": "mikrio-libsqlite3-sys",
+                "out_dir": str(runtime.parent),
+            },
+            {
+                "reason": "compiler-artifact",
+                "target": {"name": "mikrio_ffi"},
+                "filenames": [str(archive)],
+            },
+        ]
+        leaked = (
+            "          4 number of functions\n"
+            "          4 number of names\n"
+            "          1    0 00001000 mikrio_v1_first\n"
+            "          2    1 00002000 mikrio_v1_second\n"
+            "          3    2 00003000 crc_fast_checksum\n"
+            "          4    3 00004000 aws_lc_0_47_0_jent_version\n"
+        )
+
+        with (
+            patch.object(build, "host_target", return_value=target),
+            patch.object(
+                build,
+                "run",
+                side_effect=["\n".join(map(json.dumps, records)), "", leaked],
+            ) as run,
+            redirect_stderr(io.StringIO()),
+            self.assertRaisesRegex(ValueError, "unexpected=.*jent_version.*crc_fast"),
+        ):
+            build.build_windows_ffi(self.root, target, offline=True)
+
+        cargo, linker, inspect = [call.args[0] for call in run.call_args_list]
+        self.assertEqual(cargo[:2], ["cargo", "rustc"])
+        self.assertIn("--crate-type=staticlib", cargo)
+        self.assertIn('env.AWS_LC_SYS_CFLAGS="-Ddllexport="', cargo)
+        self.assertIn(f"--print=native-static-libs={libraries}", cargo)
+        self.assertIn("--locked", cargo)
+        self.assertIn("--offline", cargo)
+        self.assertEqual(linker[0], "link.exe")
+        self.assertIn(str(archive), linker)
+        self.assertIn(f"@{libraries}", linker)
+        self.assertIn(f"/libpath:{runtime.parent}", linker)
+        self.assertIn(f"/def:{definition}", linker)
+        self.assertIn(f"/implib:{self.root / 'lib/mikrio.lib'}", linker)
+        self.assertEqual(
+            definition.read_text(encoding="utf-8"),
+            'LIBRARY "mikrio.dll"\nEXPORTS\nmikrio_v1_first\nmikrio_v1_second\n',
+        )
+        self.assertIn(f"/out:{self.dll}", linker)
+        self.assertEqual(inspect, ["dumpbin.exe", "/nologo", "/exports", str(self.dll)])
+
+    def test_empty_header_fails_before_building(self) -> None:
+        (self.root / "include").mkdir()
+        (self.root / "include/mikrio.h").touch()
+        with (
+            patch.object(build, "run") as run,
+            self.assertRaisesRegex(ValueError, "no C exports"),
+        ):
+            build.build_windows_ffi(self.root, "x86_64-pc-windows-msvc", offline=True)
+
+        run.assert_not_called()
 
     def test_export_names_are_independent_of_alias_annotations_and_line_endings(
         self,
@@ -49,12 +123,7 @@ class WindowsExportTests(unittest.TestCase):
                     )
 
                     with patch.object(build, "run", return_value=output):
-                        self.assertEqual(
-                            build.read_windows_exports(
-                                self.root / "mikrio.dll", self.header
-                            ),
-                            ["mikrio_v1_first", "mikrio_v1_second"],
-                        )
+                        build.verify_windows_exports(self.dll, self.declared)
 
     def test_incomplete_or_mismatched_export_tables_are_rejected(self) -> None:
         valid = (
@@ -86,7 +155,7 @@ class WindowsExportTests(unittest.TestCase):
                 redirect_stderr(diagnostics),
             ):
                 with self.assertRaisesRegex(ValueError, "C export table differs"):
-                    build.read_windows_exports(self.root / "mikrio.dll", self.header)
+                    build.verify_windows_exports(self.dll, self.declared)
 
                 self.assertEqual(diagnostics.getvalue(), output)
 
