@@ -1,0 +1,166 @@
+<svg
+  aria-hidden="true"
+  width="0"
+  height="0"
+  style="position: absolute"
+  xmlns="http://www.w3.org/2000/svg"
+>
+  <defs>
+    <pattern id="mk-paper" width="7.5" height="7.5" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r=".74" fill="var(--paper)" opacity=".55"/>
+    </pattern>
+    <pattern id="mk-keys" width="8.5" height="8" patternUnits="userSpaceOnUse">
+      <rect x="1" y="1" width="6.8" height="6" rx="1" fill="var(--paper)"
+        stroke="var(--art-edge)" stroke-width=".75"/>
+    </pattern>
+    <g id="mk-photo" stroke="none">
+      <rect width="100" height="60" rx="1" fill="var(--sky)"/>
+      <circle cx="72" cy="15" r="7.5" fill="var(--snow)"/>
+      <path d="M0 26 9 23 22 33 33 24 48 32 59 20 62 22 70 17 89 32 100 25V47H0Z"
+        fill="var(--distant)"/>
+      <path d="M0 37 10 29 14 31 33 11 39 18 42 17 52 28 56 26 72 41 80 38 100 36V49H0Z"
+        fill="var(--signal)"/>
+      <path d="m22 22 11-11 6 7 3-1 6 7-6-3-4 3-5-7-4 5-2-2Z" fill="var(--snow)"/>
+      <path d="m0 29 10 4 17 7 22 2 6 5H0Z M100 25 86 31 83 34 71 36 59 43H100Z"
+        fill="var(--ridge)"/>
+      <path d="M0 44H100V60H0Z" fill="var(--lake)"/>
+      <path d="M25 47H52M66 51H82M36 55H55M55 49H61" stroke="var(--snow)" stroke-width="1.2"/>
+      <path d="M0 44 14 45 38 54 62 60H0Z M100 52 79 56 64 60H100Z" fill="var(--ridge)"/>
+    </g>
+    <g id="mk-print">
+      <rect width="110" height="73" rx="3" fill="var(--paper)" stroke="var(--art-edge)"/>
+      <use href="#mk-photo" x="5" y="5"/>
+    </g>
+    <g id="mk-sheet">
+      <rect width="108" height="73" rx="4" fill="var(--paper)" stroke="var(--art-edge)"/>
+      <path d="M9 8H42M10 15H95M10 22H72" stroke="var(--art-rule)" stroke-width="2.5"/>
+    </g>
+    <g id="mk-journal-row">
+      <path d="M0 0H93V22H0Z" fill="var(--side)" stroke="var(--art-rule)" stroke-width=".8"/>
+      <circle cx="11" cy="11" r="4" fill="currentColor"/>
+      <path d="M22 8H62M22 14H47" stroke="var(--art-edge)" stroke-width="1.4"/>
+      <rect x="69" y="7" width="17" height="8" rx="2" fill="currentColor"/>
+    </g>
+
+    <!-- Laptop showing the photo in an app window. -->
+    <g id="mk-computer">
+      <g transform="matrix(1 .26 -.063 1 54 5)">
+        <rect width="124" height="78" rx="5" fill="var(--side)" stroke="var(--art-edge)"/>
+        <rect x="4" y="4" width="116" height="70" rx="2" fill="var(--paper)" stroke="var(--art-edge)"/>
+        <path d="M4 15H120M28 15V74" stroke="var(--art-rule)"/>
+        <g fill="var(--art-edge)">
+          <circle cx="10" cy="9.5" r="1.55"/>
+          <circle cx="15.5" cy="9.5" r="1.55"/>
+          <circle cx="21" cy="9.5" r="1.55"/>
+        </g>
+        <path d="M42 9.5H82" stroke="var(--art-rule)" stroke-width="2.5"/>
+        <rect x="8" y="20" width="16" height="11" rx="1" fill="var(--sky)" stroke="var(--signal)"/>
+        <use href="#mk-photo" transform="translate(9.2 21.3) scale(.136)"/>
+        <path d="M9 38H22M9 44H20M9 50H23M9 56H17" stroke="var(--art-rule)" stroke-width="2"/>
+        <rect x="33" y="20" width="82" height="49.2" fill="var(--side)"/>
+        <use href="#mk-photo" display="var(--preview, inline)" transform="translate(33 20) scale(.82)"/>
+        <g display="var(--console, none)">
+          <path d="M39 26H61M44 32H74M77 32H93M44 38H58M61 38H100M39 44H53"
+            stroke="var(--art-edge)" stroke-width="2"/>
+          <path d="M60 26H78M95 32H107M70 44H85" stroke="var(--signal)" stroke-width="2"/>
+          <g display="var(--rejected, inline)" stroke="var(--failure)" stroke-width="3">
+            <path d="M40 53H42M48 53H80"/>
+          </g>
+          <g display="var(--accepted, inline)" stroke="var(--success)" stroke-width="3">
+            <path d="M40 62H42M48 62H73"/>
+          </g>
+        </g>
+      </g>
+      <path d="M6 115 130 147.25 173 115.25V119L130 151 6 118.75Z"
+        fill="var(--side)" stroke="var(--art-edge)"/>
+      <path d="M130 147.25V151" stroke="var(--art-edge)"/>
+      <g transform="matrix(1 .26 -.5375 .4 49 83)">
+        <rect width="124" height="80" fill="var(--side)" stroke="var(--art-edge)"/>
+        <rect x="7" y="6" width="110" height="42" rx="2" fill="url(#mk-keys)" stroke="var(--art-rule)"/>
+        <rect x="43" y="41" width="39" height="6" rx="1.5" fill="var(--paper)" stroke="var(--art-edge)"/>
+        <rect x="39" y="53" width="46" height="22" rx="2" fill="var(--paper)" stroke="var(--art-rule)"/>
+      </g>
+    </g>
+
+    <!-- A local file pocket with a stack of records behind the current object. -->
+    <g id="mk-store">
+      <path d="M18 69 50 50 162 78V134L130 153 18 125Z" fill="var(--well)" stroke="var(--art-edge)"/>
+      <use href="#mk-sheet" transform="matrix(1 .25 0 1 47 5)"/>
+      <use href="#mk-sheet" transform="matrix(1 .25 0 1 37 15)"/>
+      <use href="#mk-sheet" transform="matrix(1 .25 0 1 26 25)"/>
+      <use href="#mk-print" display="var(--copy, inline)" transform="matrix(1 .25 0 1 25 25)"/>
+      <path d="M130 97 162 78V134L130 153Z" fill="var(--deep)" stroke="var(--well)"/>
+      <path d="M136 99 156 87M136 104 156 92" stroke="var(--sky)"/>
+      <g transform="matrix(1 .25 0 1 18 69)">
+        <path d="M0 0H32Q35 0 37 3L40 7H72L75 3Q77 0 80 0H112V56H0Z"
+          fill="var(--pocket)" stroke="var(--well)"/>
+        <path d="M1 2H32L39 10H73L80 2H111V55H1Z" fill="url(#mk-paper)"/>
+        <rect x="44" y="17" width="24" height="24" rx="4.25" fill="var(--ink)" stroke="var(--well)"/>
+        <text x="56" y="29" text-anchor="middle" dominant-baseline="central"
+          fill="var(--paper)" font-weight="500">m</text>
+        <path d="M9 47H25" stroke="var(--sky)" stroke-width="2.5"/>
+        <circle cx="101" cy="47" r="2.45" fill="var(--paper)"/>
+      </g>
+    </g>
+
+    <!-- The source bucket is the only object outside the device. -->
+    <g id="mk-bucket">
+      <ellipse cx="90" cy="49" rx="65" ry="20" fill="var(--side)" stroke="var(--art-edge)"/>
+      <ellipse cx="90" cy="49" rx="60" ry="16.5" fill="var(--art-rule)" stroke="var(--art-edge)"/>
+      <use href="#mk-print" transform="matrix(.78 .195 -.045 .78 55 6)"/>
+      <path d="M25 49C25 75 155 75 155 49L139 130C135 151 45 151 41 130Z"
+        fill="var(--paper)" stroke="var(--art-edge)"/>
+      <path d="M130 65Q151 60 154 52L138 130Q135 137 120 140Z" fill="var(--side)"/>
+      <path d="M25 49C25 75 155 75 155 49L153.5 57C150 82 30 82 26.5 57Z"
+        fill="var(--side)" stroke="var(--art-edge)"/>
+      <path d="M29 70C34 93 146 93 151 70M39 120C43 142 137 142 141 120"
+        stroke="var(--art-rule)"/>
+      <path d="M33 81C33 141 147 141 147 81" stroke="var(--art-edge)" stroke-width="1.5"/>
+      <g stroke="var(--art-edge)" fill="var(--side)">
+        <circle cx="33" cy="81" r="3"/>
+        <circle cx="147" cy="81" r="3"/>
+        <rect x="76" y="123" width="28" height="6" rx="3"/>
+      </g>
+    </g>
+
+    <g id="mk-folder">
+      <g transform="matrix(1 .25 0 1 35 14)">
+        <path d="M0 94V4Q0 0 4 0H43L53 10H117Q122 10 122 15V94Z"
+          fill="var(--side)" stroke="var(--art-edge)"/>
+        <use href="#mk-sheet" x="5" y="14"/>
+      </g>
+      <use href="#mk-print" display="var(--saved, inline)" transform="matrix(1 .25 0 1 36 28)"/>
+      <path d="M16 123 35 108 157 138.5 138 153.5Z" fill="var(--side)" stroke="var(--art-edge)"/>
+      <path d="M138 153.5 157 138.5V60L132 92Z" fill="var(--art-rule)" stroke="var(--art-edge)"/>
+      <g transform="matrix(1 .25 .105 1 10 66)">
+        <path d="M0 57V6Q0 1 5 1H72L83-8H118Q122-8 122-4V57Z"
+          fill="var(--paper)" stroke="var(--art-edge)"/>
+        <path d="M0 8H122M0 51H122" stroke="var(--art-rule)"/>
+        <path d="M11 21H49V40H11Z" fill="var(--side)" stroke="var(--art-rule)"/>
+        <path d="M16 27H40M16 33H32" stroke="var(--art-edge)" stroke-width="1.5"/>
+      </g>
+    </g>
+
+    <g id="mk-logbook">
+      <g transform="matrix(1 .25 -.34 .84 57 4)">
+        <rect x="2" y="5" width="110" height="134" rx="5" fill="var(--art-rule)" stroke="var(--art-edge)"/>
+        <rect width="110" height="134" rx="4" fill="var(--side)" stroke="var(--art-edge)"/>
+        <rect x="-1" y="-2" width="110" height="132" rx="4" fill="var(--paper)" stroke="var(--art-edge)"/>
+        <g fill="var(--side)" stroke="var(--art-edge)">
+          <rect x="10" y="-9" width="5" height="15" rx="2.5"/>
+          <rect x="27" y="-9" width="5" height="15" rx="2.5"/>
+          <rect x="44" y="-9" width="5" height="15" rx="2.5"/>
+          <rect x="61" y="-9" width="5" height="15" rx="2.5"/>
+          <rect x="78" y="-9" width="5" height="15" rx="2.5"/>
+          <rect x="95" y="-9" width="5" height="15" rx="2.5"/>
+        </g>
+        <path d="M8 19H53" stroke="var(--art-edge)" stroke-width="3"/>
+        <path d="M8 28H101M8 92H101M8 104H101M8 116H67" stroke="var(--art-rule)"/>
+        <use href="#mk-journal-row" x="8" y="35" color="var(--failure)"
+          display="var(--logged-failure, inline)"/>
+        <use href="#mk-journal-row" x="8" y="63" color="var(--success)"
+          display="var(--logged-success, inline)"/>
+      </g>
+    </g>
+  </defs>
+</svg>

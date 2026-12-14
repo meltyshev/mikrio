@@ -1,0 +1,494 @@
+---
+import StorageDiagramArt from "./StorageDiagramArt.astro";
+
+const modes = [
+  {
+    id: "cache",
+    label: "Offline cache",
+    shortLabel: "Cache",
+    summary:
+      "Pin a copy from Amazon S3 in mikrio. Your app can read it from disk while offline.",
+    regions: ["This device", "AWS"],
+    nodes: [
+      ["computer", "Your app", "S3 client"],
+      ["store", "mikrio", "Local cache"],
+      ["bucket", "Amazon S3", "Source bucket"],
+    ],
+    routes: {
+      client: { label: "Read", direction: "left" },
+      storage: { label: "Pin", direction: "left" },
+    },
+    result: "Pinned for offline use",
+    action: "Go offline",
+  },
+  {
+    id: "pocket",
+    label: "Pocket S3",
+    summary:
+      "Your S3 client saves and reads a photo through a local mikrio endpoint. The object stays on this device.",
+    regions: ["This device"],
+    nodes: [
+      ["computer", "Your app", "S3 client"],
+      ["store", "mikrio", "S3 endpoint"],
+      ["folder", "Local folder", "./storage"],
+    ],
+    routes: {
+      client: { label: "PUT", direction: "right" },
+      storage: { label: "Write", direction: "right" },
+    },
+    result: "Saved on local disk",
+    action: "Read back",
+  },
+  {
+    id: "testing",
+    label: "Testing",
+    summary:
+      "A disposable mikrio store rejects the first PUT with 503 SlowDown. The client retries once and gets 200 OK. The journal records both attempts.",
+    regions: ["Local test run"],
+    nodes: [
+      ["computer", "Your tests", "One retry"],
+      ["store", "mikrio", "Fail first PUT"],
+      ["logbook", "Event journal", "503, then 200"],
+    ],
+    routes: {
+      client: { label: "200", direction: "left" },
+      storage: { label: "Log", direction: "right" },
+    },
+    result: "Retry passed",
+    action: "Run again",
+  },
+];
+---
+
+<figure
+  class="storage-diagram"
+  aria-label="How mikrio stores a photo"
+  data-pagefind-ignore
+>
+  <StorageDiagramArt />
+  <div class="modes" role="radiogroup" aria-label="Ways to use mikrio">
+    {modes.map(({ id, label, shortLabel }) => (
+      <label>
+        <input
+          type="radio"
+          name="storage-mode"
+          value={id}
+          checked={id === "cache"}
+          aria-label={label}
+        />
+        <span class:list={{ full: shortLabel }} aria-hidden="true">{label}</span>
+        {shortLabel && <span class="short" aria-hidden="true">{shortLabel}</span>}
+      </label>
+    ))}
+  </div>
+  {modes.map((mode) => (
+    <div class="example" data-mode={mode.id}>
+      <div class="diagram" role="img" aria-label={mode.summary}>
+        <div class="regions">
+          {mode.regions.map((region) => <span>{region}</span>)}
+        </div>
+        <div class="path">
+          {mode.nodes.map(([art, title, detail], i) => (
+            <Fragment>
+              <svg class="drawing" viewBox="0 0 180 160" aria-hidden="true">
+                <use href={"#mk-" + art} />
+              </svg>
+              <div class="caption" style={{ gridColumn: 2 * i + 1 }}>
+                <strong>{title}</strong>
+                <span class:list={{ destination: i === mode.nodes.length - 1 }}>
+                  {detail}
+                </span>
+              </div>
+            </Fragment>
+          ))}
+          {Object.entries(mode.routes).map(([name, { label, direction }]) => (
+            <div class="route" data-route={name} data-direction={direction}>
+              <span class="route-label">{label}</span>
+              <div class="wire"></div>
+              <div class="transfer">
+                <svg viewBox="0 0 110 73" aria-hidden="true">
+                  <use href="#mk-print" />
+                </svg>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+      <span role="status" class="sr-only">{mode.result}</span>
+      <button type="button" hidden>{mode.action}</button>
+    </div>
+  ))}
+</figure>
+
+<script src="../storage-diagram.ts"></script>
+
+<style>
+  .storage-diagram {
+    --paper: var(--sl-color-bg);
+    --ink: var(--sl-color-white);
+    --side: color-mix(in srgb, var(--ink) 6%, var(--paper));
+    --art-rule: color-mix(in srgb, var(--ink) 23%, var(--paper));
+    --art-edge: color-mix(in srgb, var(--ink) 55%, var(--paper));
+    --pocket: light-dark(#5c7fb1, var(--sl-color-accent));
+    --signal: color-mix(in srgb, var(--pocket) 55%, #339cff);
+    --failure: var(--sl-color-red);
+    --success: var(--sl-color-green);
+    --sky: color-mix(in srgb, var(--signal) 24%, var(--paper));
+    --lake: color-mix(in srgb, var(--signal) 42%, var(--paper));
+    --distant: color-mix(in srgb, var(--signal) 62%, var(--paper));
+    --snow: light-dark(var(--paper), var(--ink));
+    --ridge: color-mix(
+      in srgb,
+      var(--signal) 45%,
+      light-dark(var(--ink), var(--paper))
+    );
+    --deep: color-mix(in srgb, var(--signal) 65%, var(--ink));
+    --well: color-mix(in srgb, var(--signal) 38%, var(--ink));
+    container-type: inline-size;
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    line-height: 1.4;
+  }
+
+  .modes {
+    grid-area: 2 / 1;
+    display: flex;
+    gap: clamp(0.625rem, 3.75cqi, 1.375rem);
+  }
+  .modes label,
+  .example button {
+    min-height: 2.25rem;
+    color: var(--sl-color-accent);
+    font-size: var(--sl-text-sm);
+    font-weight: 400;
+    text-underline-offset: 0.28em;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .modes label {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+  .modes input {
+    position: absolute;
+    inset-inline-start: 0;
+    cursor: inherit;
+    opacity: 0;
+  }
+  .short {
+    display: none;
+  }
+  .modes label:has(:checked) {
+    color: var(--sl-color-white);
+    text-decoration: underline 1px var(--sl-color-accent);
+    cursor: default;
+  }
+  .modes label:has(:focus-visible),
+  .example button:focus-visible {
+    outline: 2px solid var(--sl-color-accent);
+    outline-offset: 3px;
+  }
+  .modes label:not(:has(:checked)):hover,
+  .example button:not([aria-disabled]):hover {
+    text-decoration: underline;
+    color: var(--sl-color-accent-high);
+  }
+
+  /* The mode switch also works with static diagrams when scripts are off. */
+  .example {
+    display: none;
+  }
+  .storage-diagram:has([value="cache"]:checked) [data-mode="cache"],
+  .storage-diagram:has([value="pocket"]:checked) [data-mode="pocket"],
+  .storage-diagram:has([value="testing"]:checked) [data-mode="testing"] {
+    display: contents;
+  }
+
+  .diagram {
+    grid-area: 1 / 1 / 2 / -1;
+    padding-bottom: 1.125rem;
+    border-bottom: 1px solid var(--rule);
+    text-align: center;
+    font-size: var(--sl-text-sm);
+  }
+  .regions,
+  .regions span {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+  }
+  .regions {
+    gap: 1rem;
+    margin: 0 0.6rem 0.875rem;
+    font-family: var(--sl-font-mono);
+    font-size: var(--sl-text-xs);
+  }
+  .regions span {
+    flex: 1;
+  }
+  .regions span + span {
+    flex: 0 0 30%;
+  }
+  .regions span::before,
+  .regions span::after {
+    content: "";
+    flex: 1;
+    height: 0.45rem;
+    margin-top: 0.45rem;
+    border-block-start: 1px solid var(--art-rule);
+    border-inline-start: 1px solid var(--art-rule);
+  }
+  .regions span::after {
+    transform: scaleX(-1);
+  }
+  .path {
+    display: grid;
+    grid-template-columns: repeat(2, 25% 12.5%) 25%;
+    align-items: center;
+    row-gap: 0.65rem;
+  }
+  .drawing,
+  .route {
+    grid-row: 1;
+    min-width: 0;
+  }
+  [data-route="client"] {
+    grid-column: 2;
+  }
+  [data-route="storage"] {
+    grid-column: 4;
+  }
+  .drawing,
+  .transfer svg {
+    width: 100%;
+    fill: none;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+  }
+  .drawing {
+    stroke-width: 1.25;
+  }
+  .caption {
+    grid-row: 2;
+    display: grid;
+    gap: 0.1rem;
+    align-self: start;
+    min-width: 0;
+    justify-self: center;
+    width: max-content;
+  }
+  .caption strong {
+    color: var(--sl-color-white);
+    font-size: var(--sl-text-base);
+  }
+  [data-mode="testing"] {
+    --preview: none;
+    --console: inline;
+  }
+
+  .route {
+    position: relative;
+    color: var(--sl-color-text);
+    margin-left: 1cqi;
+  }
+  .route-label {
+    position: absolute;
+    inset-inline: -0.4rem;
+    bottom: clamp(0.7rem, 3.8cqi, 1.25rem);
+    font-size: var(--sl-text-xs);
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .wire {
+    position: relative;
+    height: 1.5px;
+    background: currentColor;
+  }
+  .wire::after {
+    content: "";
+    position: absolute;
+    right: 0;
+    top: 50%;
+    width: 0.45rem;
+    height: 0.45rem;
+    border: solid currentColor;
+    border-width: 1.5px 1.5px 0 0;
+    transform: translateY(-50%) rotate(45deg);
+  }
+  [data-direction="left"] .wire {
+    transform: scaleX(-1);
+  }
+  .transfer {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .transfer svg,
+  .transfer::after {
+    position: absolute;
+    top: 50%;
+    left: 0;
+    width: min(2.4rem, 8cqi);
+    transform: translate(-50%, -50%) rotate(-7deg);
+  }
+  .transfer[data-dot] svg {
+    display: none;
+  }
+  .transfer[data-dot]::after {
+    content: "";
+    width: 0.8rem;
+    height: 0.8rem;
+    border-radius: 50%;
+    background: var(--signal);
+    border: 2px solid var(--paper);
+  }
+  .transfer[data-dot="failure"]::after {
+    background: var(--failure);
+  }
+  .transfer[data-dot="success"]::after {
+    background: var(--success);
+  }
+  .offline .drawing:last-of-type {
+    filter: grayscale(1);
+    opacity: 0.45;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .drawing:last-of-type {
+      transition:
+        opacity 300ms,
+        filter 300ms;
+    }
+  }
+  .offline [data-route="storage"] .wire {
+    background: linear-gradient(
+      to right,
+      currentColor 24%,
+      transparent 24% 76%,
+      currentColor 76%
+    );
+  }
+  .offline [data-route="storage"] .wire::after,
+  .offline [data-route="storage"] .wire::before {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 24%;
+    width: 0.45rem;
+    height: 0.45rem;
+    background: var(--paper);
+    border: 1.5px solid currentColor;
+    border-radius: 50%;
+    transform: translate(-50%, -50%);
+  }
+  .offline [data-route="storage"] .wire::after {
+    left: 76%;
+  }
+
+  .example button {
+    grid-area: 2 / 2;
+    /* Keep the step and the next action aligned, even when the icon is hidden. */
+    min-width: 6.5em;
+    text-align: start;
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+  .example button:not([hidden]) {
+    display: flex;
+    align-items: center;
+    gap: 0.4em;
+  }
+  .example button::before {
+    content: "";
+    flex: none;
+    width: 0.75rem;
+    height: 0.75rem;
+  }
+  .example button:not([aria-disabled])::before {
+    background: currentColor;
+    clip-path: polygon(20% 10%, 85% 50%, 20% 90%);
+  }
+  .example button[aria-disabled="true"] {
+    cursor: default;
+    color: var(--sl-color-text);
+  }
+
+  @container (max-width: 29rem) {
+    .caption strong {
+      font-size: var(--sl-text-sm);
+    }
+    .caption span {
+      font-size: var(--sl-text-xs);
+    }
+    .drawing {
+      stroke-width: 1.6;
+    }
+  }
+  @container (max-width: 25rem) {
+    .modes label,
+    .example button {
+      font-size: var(--sl-text-xs);
+    }
+  }
+  @container (max-width: 22rem) {
+    .caption strong {
+      font-size: clamp(0.75rem, 4.25cqi, 0.875rem);
+    }
+    .path {
+      margin-inline: 0.375rem;
+    }
+    .caption span,
+    .route-label {
+      font-size: var(--sl-text-2xs);
+    }
+    .drawing {
+      stroke-width: 1.9;
+    }
+  }
+  @container (max-width: 20.5rem) {
+    .full {
+      display: none;
+    }
+    .short {
+      display: inline;
+    }
+  }
+  @container (max-width: 16.5rem) {
+    .regions,
+    .regions span {
+      gap: 0.25rem;
+    }
+    .caption {
+      width: auto;
+    }
+    .regions,
+    .route-label,
+    .caption strong,
+    .caption span {
+      font-size: min(0.75rem, 7cqi);
+    }
+    .modes {
+      grid-column: 1 / -1;
+      flex-wrap: wrap;
+      justify-content: center;
+      row-gap: 0;
+    }
+    .example button {
+      grid-area: 3 / 1 / auto / -1;
+      justify-self: center;
+    }
+  }
+  @media (pointer: coarse) {
+    .modes label {
+      min-width: 2.75rem;
+    }
+    .modes label,
+    .example button {
+      min-height: 2.75rem;
+    }
+  }
+</style>

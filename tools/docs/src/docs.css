@@ -82,65 +82,21 @@ h1#_top {
 
 .overview-hero {
   display: grid;
-  grid-template-columns: 1.3fr 1fr;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 5fr);
   align-items: center;
-  gap: clamp(2rem, 6vw, 6rem);
+  gap: clamp(2rem, 4vw, 3.5rem);
   margin-block: 2.7rem 1.4rem;
 }
 
 .overview-intro h1#_top {
-  font-size: clamp(3rem, 6vw, 5.1rem);
+  font-size: clamp(2.5rem, 5.8vw, 4.25rem);
   line-height: 0.98;
-  max-width: 14ch;
+  text-wrap: balance;
 }
 .overview-intro p {
   margin-block: 1.2rem 0;
   max-width: 46ch;
   font-size: 1.12rem;
-}
-.object-sample {
-  position: relative;
-  margin: 0;
-  padding: 2.2rem clamp(2rem, 4vw, 3.5rem);
-  background-color: #5c7fb1;
-  background-image: radial-gradient(#a8bdd9 1px, transparent 1px);
-  background-size: 14px 14px;
-  border-radius: 0.55rem;
-}
-.object-sheet {
-  transform: rotate(-3deg);
-  background: #fdfdfc;
-  border: 1px solid #303234;
-  box-shadow:
-    5px 6px 0 #aec3de,
-    6px 7px 0 #303234,
-    10px 11px 0 #ced8e5;
-}
-.object-sheet dl,
-.object-sheet dd {
-  margin: 0;
-}
-.object-sheet dl > div {
-  padding: 0.8rem 1.4rem;
-}
-.object-sheet dt {
-  font: 0.77rem/1.5 var(--sl-font-mono);
-  color: #555969;
-  text-transform: uppercase;
-  letter-spacing: 0.11em;
-}
-.object-sheet dd {
-  color: #262727;
-  font: 1rem/1.5 var(--sl-font-mono);
-}
-.object-sheet .object-key {
-  border-block: 1px dashed #a6abb0;
-}
-.object-key dd {
-  font: clamp(2.3rem, 4vw, 3.6rem)/1.15 var(--sl-font);
-}
-.object-body {
-  background: #ecf1f7;
 }
 
 [data-has-hero] .sl-markdown-content h2 {
@@ -175,15 +131,20 @@ h1#_top {
 [data-has-hero] .sl-markdown-content ul:first-of-type li:hover {
   background: var(--sl-color-accent-low);
 }
-@media (max-width: 48rem) {
+@media (max-width: 56rem) {
   .overview-hero {
     grid-template-columns: 1fr;
     gap: 2rem;
     margin-block: 1.2rem;
   }
-  .object-sample {
-    max-width: 34rem;
+  .overview-intro h1#_top {
+    font-size: clamp(min(2.5rem, 15vw), 9.5vw, 3.5rem);
   }
+  .overview-intro p {
+    margin-block-start: 0.9rem;
+  }
+}
+@media (max-width: 48rem) {
   [data-has-hero] .sl-markdown-content ul:first-of-type {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

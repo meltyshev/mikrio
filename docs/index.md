@@ -2,8 +2,8 @@
 template: splash
 hero: {}
 description:
-  Store objects on your own machine, run a local S3 endpoint, or work offline
-  with an existing S3 bucket.
+  Store objects locally, cache S3 files for offline use, or test your app
+  against a local S3 endpoint.
 ---
 
 # Embedded object storage
