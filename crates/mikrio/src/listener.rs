@@ -151,23 +151,7 @@ impl Store {
         options: ListenOptions,
         #[cfg(feature = "testing")] controller: Option<mikrio_http::testing::Controller>,
     ) -> Result<Server, StorageError> {
-        let bootstrap = match options.credentials {
-            Some(credentials) => {
-                Bootstrap::new(credentials.access_key_id, credentials.secret_access_key)
-                    .map_err(StorageError::from_identity)?
-            }
-            None => Bootstrap::generate().map_err(|error| StorageError {
-                code: ErrorCode::IoError,
-                cause: ErrorCause::External(std::io::Error::other(error)),
-                mutation_outcome: None,
-                partial_result: None,
-            })?,
-        };
-
-        let credentials = Credentials {
-            access_key_id: bootstrap.access_key_id().to_owned(),
-            secret_access_key: bootstrap.secret().clone(),
-        };
+        let (bootstrap, credentials) = bootstrap(options.credentials)?;
 
         #[cfg(feature = "testing")]
         let bind = mikrio_http::Listener::bind_with_controller;
@@ -233,5 +217,65 @@ impl Server {
     /// Reports shutdown failure through a borrowed handle. No implicit timeout.
     pub async fn close(&self) -> Result<(), StorageError> {
         self.listener.close().await.map_err(StorageError::from_core)
+    }
+}
+
+fn bootstrap(credentials: Option<Credentials>) -> Result<(Bootstrap, Credentials), StorageError> {
+    let bootstrap = match credentials {
+        Some(credentials) => {
+            Bootstrap::new(credentials.access_key_id, credentials.secret_access_key)
+                .map_err(StorageError::from_identity)?
+        }
+        None => Bootstrap::generate().map_err(|error| StorageError {
+            code: ErrorCode::IoError,
+            cause: ErrorCause::External(std::io::Error::other(error)),
+            mutation_outcome: None,
+            partial_result: None,
+        })?,
+    };
+
+    let credentials = Credentials {
+        access_key_id: bootstrap.access_key_id().to_owned(),
+        secret_access_key: bootstrap.secret().clone(),
+    };
+
+    Ok((bootstrap, credentials))
+}
+
+#[cfg(feature = "s3")]
+impl crate::S3Store {
+    /// Start a signed loopback listener with a fresh temporary identity.
+    ///
+    /// # Errors
+    /// Rejects non-loopback hosts, public endpoints, supplied credentials,
+    /// occupied ports and shutdown that wins startup.
+    pub async fn listen(&self, options: ListenOptions) -> Result<Server, StorageError> {
+        if options.public_endpoint.is_some() || options.credentials.is_some() {
+            let error = std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "S3 requires private listener credentials and endpoint",
+            );
+
+            return Err(StorageError::from_core(
+                mikrio_core::ConnectionError::ListenerIo(Arc::new(error)),
+            ));
+        }
+
+        let (bootstrap, credentials) = bootstrap(None)?;
+
+        let listener = mikrio_http::Listener::bind_s3(
+            &self.connection,
+            &options.host,
+            options.port,
+            Arc::new(bootstrap),
+        )
+        .await
+        .map_err(StorageError::from_core)?;
+
+        Ok(Server {
+            listener,
+            region: self.info().region().to_owned(),
+            credentials,
+        })
     }
 }

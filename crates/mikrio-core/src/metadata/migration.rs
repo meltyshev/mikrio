@@ -4,12 +4,25 @@ use std::path::Path;
 
 use rusqlite::{Connection, DropBehavior, TransactionBehavior};
 
-use super::{DDL, MetadataDatabase, MetadataError, decode_error, schema, validate_sweeps};
+use super::{MetadataDatabase, MetadataError, decode_error, schema, validate_sweeps};
 
-pub(crate) static REGISTRY: Registry = Registry {
+pub(crate) static LOCAL_REGISTRY: Registry = Registry {
+    is_s3: false,
     formats: &[Format {
         version: 1,
-        schema: &[DDL],
+        schema: &[super::LOCAL_DDL],
+    }],
+    transitions: &[],
+    #[cfg(test)]
+    checkpoint: None,
+};
+
+#[cfg(feature = "s3")]
+pub(crate) static S3_REGISTRY: Registry = Registry {
+    is_s3: true,
+    formats: &[Format {
+        version: 1,
+        schema: &[super::S3_DDL],
     }],
     transitions: &[],
     #[cfg(test)]
@@ -55,6 +68,7 @@ pub(crate) struct Transition {
 }
 
 pub(crate) struct Registry {
+    pub(crate) is_s3: bool,
     pub(crate) formats: &'static [Format],
     pub(crate) transitions: &'static [Transition],
     #[cfg(test)]
@@ -288,7 +302,7 @@ impl MetadataDatabase {
             }
 
             identity.validate(&transaction)?;
-            validate_sweeps(&transaction)?;
+            validate_sweeps(&transaction, self.registry.is_s3)?;
 
             transaction.execute_batch("COMMIT")?;
 

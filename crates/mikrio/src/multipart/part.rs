@@ -290,7 +290,7 @@ impl crate::Store {
         &self,
         input: UploadPartInput,
     ) -> Result<UploadPartOutput, StorageError> {
-        let upload = input.upload.into_core();
+        let upload = input.upload.into_core()?;
 
         let request = mikrio_core::multipart::PartRequest {
             bucket: upload.bucket,
@@ -310,5 +310,36 @@ impl crate::Store {
             .map_err(StorageError::from_operation)?;
 
         Ok(UploadPartOutput::from_facts(&facts))
+    }
+}
+
+#[cfg(feature = "s3")]
+impl crate::S3Store {
+    /// Stream one part without changing the visible object.
+    ///
+    /// # Errors
+    /// Reports scope, upload, integrity and service failures with mutation outcome.
+    pub async fn upload_part(
+        &self,
+        input: UploadPartInput,
+    ) -> Result<UploadPartOutput, StorageError> {
+        let length = input.body.content_length(input.content_length)?;
+
+        let output = self
+            .connection
+            .upload_part(
+                input.upload.into_origin(),
+                input.part_number,
+                length,
+                input.integrity,
+                input.body,
+                || Ok(mikrio_core::integrity::ExpectedDigests::default()),
+            )
+            .await
+            .map_err(StorageError::from_s3_write)?;
+
+        Ok(UploadPartOutput {
+            facts: PutObjectOutput::from_origin(output),
+        })
     }
 }

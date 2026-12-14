@@ -53,6 +53,37 @@ fn bucket_and_object_listing_preserve_the_shared_timestamp_range() -> TestResult
 }
 
 #[test]
+fn listing_encodes_the_whole_page_only_when_xml_requires_it() -> TestResult {
+    with_fixture(|fixture| {
+        for key in ["a%00b", "a\0b/one"] {
+            let path = format!("/photos/{}", urlencoding::encode(key));
+            status(&fixture.exchange(&request("PUT", &path, "abc", &[]))?, 200);
+        }
+
+        let list = |query: &str| {
+            let path = format!("/photos?list-type=2{query}");
+            fixture.exchange(&request("GET", &path, "", &[]))
+        };
+
+        let page = list("")?;
+        status(&page, 200);
+        assert!(page.contains("<EncodingType>url</EncodingType>"));
+        assert!(page.contains("<Key>a%2500b</Key>"));
+        assert!(page.contains("<Key>a%00b%2Fone</Key>"));
+
+        let grouped = list("&delimiter=%2F")?;
+        status(&grouped, 200);
+        assert!(grouped.contains("<Prefix>a%00b%2F</Prefix>"));
+
+        let plain = list("&prefix=a%25")?;
+        status(&plain, 200);
+        assert!(!plain.contains("<EncodingType>"));
+        assert!(plain.contains("<Key>a%00b</Key>"));
+        Ok(())
+    })
+}
+
+#[test]
 fn signed_listing_projects_grouped_encoded_pages_and_rejects_invalid_options() -> TestResult {
     with_fixture(|fixture| {
         for key in ["a", "b/one", "b/two", "c+雪"] {

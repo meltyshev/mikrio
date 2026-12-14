@@ -139,28 +139,9 @@ impl Reader {
             };
 
             if self.file.is_none() {
-                let directory = self
-                    .operation
-                    .directory(&self.path)?
-                    .open_child("objects")?
-                    .open_child(&format!("{:02x}", input.blob_id.shard()))?;
-
                 let mut file =
-                    directory
-                        .open_file(&input.blob_id.to_string())
-                        .map_err(|error| {
-                            let failure = if error.kind() == io::ErrorKind::NotFound {
-                                OperationFailure::StoreCorrupt
-                            } else {
-                                OperationFailure::IoError
-                            };
-
-                            OperationError::caused(failure, error)
-                        })?;
-
-                if file.metadata()?.len() != input.length {
-                    return Err(OperationError::new(OperationFailure::StoreCorrupt));
-                }
+                    self.operation
+                        .open_payload(&self.path, input.blob_id, input.length)?;
 
                 self.remaining = input.length;
 

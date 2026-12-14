@@ -20,8 +20,8 @@ pub(in crate::connection) struct Output {
     pub guard: Arc<Guard>,
 }
 
-struct Staging {
-    file: std::fs::File,
+pub(in crate::connection) struct Staging {
+    pub(in crate::connection) file: std::fs::File,
     source: DurableDirectory,
     destination: DurableDirectory,
     guard: Arc<Guard>,
@@ -74,9 +74,13 @@ impl Output {
         verifier: PayloadVerifier,
         terminal: impl FnOnce() -> std::io::Result<ExpectedDigests> + Send + 'static,
     ) -> Result<(Arc<Guard>, PayloadFacts), OperationError> {
-        self.transfer(source, verifier, terminal, |error| {
-            OperationError::caused(OperationFailure::BodyReadFailed, error)
-        })
+        self.transfer(
+            source,
+            verifier,
+            terminal,
+            |_| {},
+            |error| OperationError::caused(OperationFailure::BodyReadFailed, error),
+        )
         .await
     }
 
@@ -89,6 +93,7 @@ impl Output {
             source,
             verifier,
             || Ok(ExpectedDigests::default()),
+            |_| {},
             |error| {
                 let Some(cause) = error.into_inner() else {
                     return OperationError::new(OperationFailure::IoError);
@@ -106,50 +111,31 @@ impl Output {
         .await
     }
 
+    #[cfg(feature = "s3")]
+    pub(in crate::connection) async fn publish_part<R: AsyncRead + Send + 'static>(
+        self,
+        source: R,
+        verifier: PayloadVerifier,
+        terminal: impl FnOnce() -> std::io::Result<ExpectedDigests> + Send + 'static,
+        observe: impl FnMut(&[u8]),
+    ) -> Result<(Arc<Guard>, PayloadFacts), OperationError> {
+        self.transfer(source, verifier, terminal, observe, |error| {
+            OperationError::caused(OperationFailure::BodyReadFailed, error)
+        })
+        .await
+    }
+
     async fn transfer<R: AsyncRead + Send + 'static>(
         self,
         source: R,
         mut verifier: PayloadVerifier,
         terminal: impl FnOnce() -> std::io::Result<ExpectedDigests> + Send + 'static,
+        mut observe: impl FnMut(&[u8]),
         read_error: fn(std::io::Error) -> OperationError,
     ) -> Result<(Arc<Guard>, PayloadFacts), OperationError> {
-        let Self {
-            operation,
-            path,
-            blob_id,
-            guard,
-        } = self;
-
-        let native_operation = Arc::clone(&operation);
-
-        let mut staging = native(move || {
-            let root = native_operation.directory(&path)?;
-
-            let source = root
-                .open_child("staging")?
-                .open_child(&format!("{:02x}", blob_id.shard()))?;
-
-            let destination = root
-                .open_child("objects")?
-                .open_child(&format!("{:02x}", blob_id.shard()))?;
-
-            #[cfg(test)]
-            crate::protocol_fault::hit("staging", "create.before")?;
-
-            let file = source.create_file(&blob_id.to_string())?;
-
-            #[cfg(test)]
-            crate::protocol_fault::hit("staging", "create.after")?;
-
-            Ok(Staging {
-                file,
-                source,
-                destination,
-                guard,
-                _operation: native_operation,
-            })
-        })
-        .await?;
+        let operation = Arc::clone(&self.operation);
+        let blob_id = self.blob_id;
+        let mut staging = self.stage().await?;
 
         let mut source = pin!(source);
         let mut chunk = vec![0; CHUNK_BYTES];
@@ -171,6 +157,7 @@ impl Output {
             }
 
             verifier.update(buffer.filled())?;
+            observe(buffer.filled());
 
             (staging, chunk) = native(move || {
                 #[cfg(test)]
@@ -199,10 +186,61 @@ impl Output {
         #[cfg(test)]
         crate::protocol_fault::hit("integrity", "verified")?;
 
-        let guard = native(move || {
-            staging.source.publish_new(
+        let guard = staging.publish(blob_id).await?;
+        operation.progressed();
+        Ok((guard, facts))
+    }
+
+    pub(in crate::connection) async fn stage(self) -> Result<Staging, OperationError> {
+        let Self {
+            operation,
+            path,
+            blob_id,
+            guard,
+        } = self;
+
+        let native_operation = Arc::clone(&operation);
+
+        native(move || {
+            let root = native_operation.directory(&path)?;
+
+            let source = root
+                .open_child("staging")?
+                .open_child(&format!("{:02x}", blob_id.shard()))?;
+
+            let destination = root
+                .open_child("objects")?
+                .open_child(&format!("{:02x}", blob_id.shard()))?;
+
+            #[cfg(test)]
+            crate::protocol_fault::hit("staging", "create.before")?;
+
+            let file = source.create_file(&blob_id.to_string())?;
+
+            #[cfg(test)]
+            crate::protocol_fault::hit("staging", "create.after")?;
+
+            Ok(Staging {
+                file,
+                source,
+                destination,
+                guard,
+                _operation: native_operation,
+            })
+        })
+        .await
+    }
+}
+
+impl Staging {
+    pub(in crate::connection) async fn publish(
+        self,
+        blob_id: BlobId,
+    ) -> Result<Arc<Guard>, OperationError> {
+        native(move || {
+            self.source.publish_new(
                 &blob_id.to_string(),
-                &staging.destination,
+                &self.destination,
                 &blob_id.to_string(),
             )?;
 
@@ -210,12 +248,9 @@ impl Output {
             crate::protocol_fault::hit("payload", "published")?;
 
             // File descriptor closes before its physical protection can end.
-            drop(staging.file);
-            Ok(staging.guard)
+            drop(self.file);
+            Ok(self.guard)
         })
-        .await?;
-
-        operation.progressed();
-        Ok((guard, facts))
+        .await
     }
 }

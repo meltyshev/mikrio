@@ -3,6 +3,10 @@
 //! Use the caller's Tokio runtime with its time driver enabled. Explicitly close
 //! stores before destroying that runtime. Opening alone never starts a listener.
 //!
+//! Each `S3Store` binds a directory to one regional bucket. Online operations
+//! require Tokio's I/O and time drivers. Enable `s3` for `S3Store` and `http`
+//! for listeners.
+//!
 //! ```no_run
 //! use mikrio::{OpenOptions, StorageError, Store};
 //!
@@ -43,6 +47,8 @@ mod object_body;
 mod object_tagging;
 mod put_object;
 mod read_object;
+#[cfg(feature = "s3")]
+mod s3;
 mod tag;
 #[cfg(feature = "testing")]
 pub mod testing;
@@ -124,6 +130,8 @@ pub use read_object::{
     ChecksumMode, ChecksumType, GetObjectInput, GetObjectInputBuilder, GetObjectOutput,
     HeadObjectInput, HeadObjectInputBuilder, HeadObjectOutput,
 };
+#[cfg(feature = "s3")]
+pub use s3::*;
 pub use tag::Tag;
 pub use timestamp::Timestamp;
 
@@ -284,6 +292,12 @@ pub enum ErrorCode {
     NoSuchUpload,
     /// A conflicting operation currently fences this resource.
     OperationAborted,
+    /// The delivery ID or key is already reserved for another submission.
+    DeliveryConflict,
+    /// No receipt exists for this delivery ID.
+    NoSuchDelivery,
+    /// The receipt no longer retains its local body.
+    BodyUnavailable,
     /// A selected multipart part is missing or its acknowledged facts differ.
     InvalidPart,
     /// The request conflicts with the selected operation or its expected size.
@@ -362,6 +376,18 @@ pub enum ErrorCode {
     ShutdownFailed,
     /// This connection already owns a starting, active or closing listener.
     ListenerAlreadyRunning,
+    /// The directory belongs to another destination.
+    StoreMismatch,
+    /// The requested budget is below already charged payload bytes.
+    CapacityExceeded,
+    /// No complete local object is available on this offline connection.
+    OfflineMiss,
+    /// The operation or option is outside the supported S3 subset.
+    UnsupportedOperation,
+    /// The origin returned an unclassified error or an invalid response.
+    RemoteError,
+    /// No authoritative service response was available.
+    RemoteUnavailable,
 }
 
 impl ErrorCode {
@@ -369,6 +395,12 @@ impl ErrorCode {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::StoreMismatch => "StoreMismatch",
+            Self::OfflineMiss => "OfflineMiss",
+            Self::CapacityExceeded => "CapacityExceeded",
+            Self::UnsupportedOperation => "UnsupportedOperation",
+            Self::RemoteError => "RemoteError",
+            Self::RemoteUnavailable => "RemoteUnavailable",
             Self::NoSuchPrincipal => "NoSuchPrincipal",
             Self::PrincipalAlreadyExists => "PrincipalAlreadyExists",
             Self::PrincipalHasAccessKeys => "PrincipalHasAccessKeys",
@@ -378,6 +410,9 @@ impl ErrorCode {
             Self::NoSuchLifecycleConfiguration => "NoSuchLifecycleConfiguration",
             Self::NoSuchPublicAccessBlockConfiguration => "NoSuchPublicAccessBlockConfiguration",
             Self::NoSuchUpload => "NoSuchUpload",
+            Self::DeliveryConflict => "DeliveryConflict",
+            Self::NoSuchDelivery => "NoSuchDelivery",
+            Self::BodyUnavailable => "BodyUnavailable",
             Self::OperationAborted => "OperationAborted",
             Self::InvalidPart => "InvalidPart",
             Self::InvalidRequest => "InvalidRequest",
@@ -442,6 +477,14 @@ pub enum MutationOutcome {
 }
 
 impl MutationOutcome {
+    const fn from_core(value: mikrio_core::MutationOutcome) -> Self {
+        match value {
+            mikrio_core::MutationOutcome::NotCommitted => Self::NotCommitted,
+            mikrio_core::MutationOutcome::Committed => Self::Committed,
+            mikrio_core::MutationOutcome::Unknown => Self::Unknown,
+        }
+    }
+
     /// Stable spelling shared with host-language errors.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -466,6 +509,8 @@ enum ErrorCause {
     Lifecycle(mikrio_core::lifecycle::LifecycleError),
     Body(mikrio_core::body::BodyError),
     IntegrityInput(mikrio_core::integrity::IntegrityError),
+    #[cfg(feature = "s3")]
+    S3(mikrio_core::s3::Error),
     External(std::io::Error),
 }
 
@@ -496,6 +541,8 @@ impl StorageError {
             ErrorCause::Lifecycle(error) => error,
             ErrorCause::Body(error) => error,
             ErrorCause::IntegrityInput(error) => error,
+            #[cfg(feature = "s3")]
+            ErrorCause::S3(error) => error,
             ErrorCause::External(error) => error,
         }
     }
@@ -584,15 +631,8 @@ impl std::error::Error for StorageError {
 
 impl StorageError {
     fn from_operation(cause: mikrio_core::OperationError) -> Self {
-        use mikrio_core::MutationOutcome as Outcome;
-
         let code = ErrorCode::from_operation(cause.failure());
-
-        let mutation_outcome = cause.outcome().map(|outcome| match outcome {
-            Outcome::NotCommitted => MutationOutcome::NotCommitted,
-            Outcome::Committed => MutationOutcome::Committed,
-            Outcome::Unknown => MutationOutcome::Unknown,
-        });
+        let mutation_outcome = cause.outcome().map(MutationOutcome::from_core);
 
         Self {
             code,
@@ -610,6 +650,8 @@ impl StorageError {
                 OpenFailure::StoreCorrupt => ErrorCode::StoreCorrupt,
                 OpenFailure::UnsupportedStoreVersion => ErrorCode::UnsupportedStoreVersion,
                 OpenFailure::StoreBusy => ErrorCode::StoreBusy,
+                OpenFailure::StoreMismatch => ErrorCode::StoreMismatch,
+                OpenFailure::CapacityExceeded => ErrorCode::CapacityExceeded,
                 OpenFailure::RegionMismatch => ErrorCode::RegionMismatch,
                 OpenFailure::IoError => ErrorCode::IoError,
             },
@@ -650,6 +692,9 @@ impl ErrorCode {
                 ErrorCode::NoSuchPublicAccessBlockConfiguration
             }
             Failure::NoSuchUpload => ErrorCode::NoSuchUpload,
+            Failure::DeliveryConflict => ErrorCode::DeliveryConflict,
+            Failure::NoSuchDelivery => ErrorCode::NoSuchDelivery,
+            Failure::BodyUnavailable => ErrorCode::BodyUnavailable,
             Failure::OperationAborted => ErrorCode::OperationAborted,
             Failure::InvalidPart => ErrorCode::InvalidPart,
             Failure::InvalidRequest => ErrorCode::InvalidRequest,

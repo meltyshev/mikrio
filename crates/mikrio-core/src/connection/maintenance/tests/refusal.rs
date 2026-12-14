@@ -43,7 +43,7 @@ fn dropped_context_settles_scheduler_without_terminal_signal_or_store_mutation()
         // un-signaled, so neither terminal channel exit may satisfy this test.
         tokio::time::timeout(
             Duration::from_secs(2),
-            schedule(context, path.clone(), receiver, wake),
+            schedule(context, path.clone(), false, receiver, wake),
         )
         .await?;
 

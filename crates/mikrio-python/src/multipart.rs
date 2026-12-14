@@ -262,6 +262,9 @@ impl UploadPartCopyOutput {
 
 #[pyclass(frozen, module = "mikrio", get_all)]
 pub(crate) struct CompleteMultipartUploadOutput {
+    version_id: Option<String>,
+    delivery_id: Option<String>,
+    delivery_state: Option<String>,
     etag: String,
     checksum_type: String,
     checksum_crc32: Option<String>,
@@ -274,6 +277,11 @@ pub(crate) struct CompleteMultipartUploadOutput {
 impl CompleteMultipartUploadOutput {
     pub(crate) fn new(output: &mikrio::CompleteMultipartUploadOutput) -> Self {
         Self {
+            version_id: output.version_id().map(str::to_owned),
+            delivery_id: output.delivery_id().map(str::to_owned),
+            delivery_state: output
+                .delivery_state()
+                .map(|state| state.as_str().to_owned()),
             etag: output.etag().to_owned(),
             checksum_type: output.checksum_type().as_str().to_owned(),
             checksum_crc32: output.checksum_crc32().map(str::to_owned),
@@ -328,8 +336,8 @@ pub(crate) struct MultipartUploadSummary {
     key: String,
     upload_id: String,
     initiated: Py<PyAny>,
-    checksum_algorithm: String,
-    checksum_type: String,
+    checksum_algorithm: Option<&'static str>,
+    checksum_type: Option<&'static str>,
 }
 
 impl MultipartUploadSummary {
@@ -338,8 +346,10 @@ impl MultipartUploadSummary {
             key: output.key().to_owned(),
             upload_id: output.upload_id().to_owned(),
             initiated: values::datetime(py, output.initiated())?,
-            checksum_algorithm: output.checksum_algorithm().as_str().to_owned(),
-            checksum_type: output.checksum_type().as_str().to_owned(),
+            checksum_algorithm: output
+                .checksum_algorithm()
+                .map(mikrio::ChecksumAlgorithm::as_str),
+            checksum_type: output.checksum_type().map(mikrio::ChecksumType::as_str),
         })
     }
 }

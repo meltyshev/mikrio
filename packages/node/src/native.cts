@@ -80,6 +80,21 @@ import type {
 } from "./values.cjs";
 import type { StoreInfo } from "./index.cjs";
 import type { Credentials, ListenOptions } from "./listener.cjs";
+import type {
+  CacheRemoval,
+  PinObjectInput,
+  UnpinObjectInput,
+  EvictObjectInput,
+  S3DeleteObjectOutput,
+  CacheStats,
+  Delivery,
+  DeliverySummary,
+  GetDeliveryInput,
+  DiscardDeliveryInput,
+  ListDeliveriesInput,
+  S3OpenOptions,
+  S3StoreInfo,
+} from "./s3.cjs";
 import type { EventPage, Verification } from "./testing.cjs";
 
 export interface NativeS3Test {
@@ -422,7 +437,132 @@ export interface NativeStore {
   close(): Promise<void>;
 }
 
+export type NativeS3ReadOutput = Omit<NativeReadOutput, "tagCount"> & {
+  tagCount?: number | undefined;
+  versionId?: string | undefined;
+};
+
+interface Header {
+  name: string;
+  value: string;
+}
+
+export interface NativeS3Client {
+  readonly endpoint: string;
+  readonly accessKeyId: string;
+  readonly secretAccessKey: string;
+  send(
+    method: string,
+    url: string,
+    headers: Header[],
+    upload: NativeUpload,
+    cancellation: NativeCancellation,
+  ): Promise<{
+    statusCode: number;
+    headers: Header[];
+    body: NativeBody;
+  }>;
+}
+
+export interface NativeDelivery extends Omit<
+  Delivery,
+  "acceptedAt" | "updatedAt" | "nextAttemptAt" | "confirmedAt"
+> {
+  acceptedAt: number;
+  updatedAt: number;
+  nextAttemptAt?: number | undefined;
+  confirmedAt?: number | undefined;
+}
+
+export interface NativeDeliveryWorker {
+  close(): Promise<void>;
+}
+
+export interface NativeS3Store extends Pick<
+  NativeStore,
+  | "listObjectsV2"
+  | "headBucket"
+  | "close"
+  | "listen"
+  | "putObject"
+  | "createMultipartUpload"
+  | "uploadPart"
+  | "completeMultipartUpload"
+  | "abortMultipartUpload"
+  | "listParts"
+  | "listMultipartUploads"
+> {
+  readonly info: S3StoreInfo;
+  enqueueObject(
+    id: GetDeliveryInput,
+    input: NativePutInput,
+    upload: NativeUpload,
+    cancellation: NativeCancellation,
+  ): Promise<NativeDelivery>;
+  getDelivery(
+    input: GetDeliveryInput,
+    cancellation: NativeCancellation,
+  ): Promise<NativeDelivery>;
+  getDeliveryBody(
+    input: GetDeliveryInput,
+    cancellation: NativeCancellation,
+  ): Promise<NativeBody>;
+  retryDelivery(
+    input: GetDeliveryInput,
+    cancellation: NativeCancellation,
+  ): Promise<NativeDelivery>;
+  discardDelivery(
+    input: DiscardDeliveryInput,
+    cancellation: NativeCancellation,
+  ): Promise<NativeDelivery>;
+  listDeliveries(
+    input: Omit<ListDeliveriesInput, "state"> & { state?: string | undefined },
+    cancellation: NativeCancellation,
+  ): Promise<{
+    items: NativeDelivery[];
+    nextContinuationToken?: string | undefined;
+  }>;
+  startDelivery(
+    cancellation: NativeCancellation,
+  ): Promise<NativeDeliveryWorker>;
+  flushDeliveries(
+    timeoutMs: number,
+    cancellation: NativeCancellation,
+  ): Promise<DeliverySummary>;
+  client(): NativeS3Client;
+  deleteObject(
+    input: Parameters<NativeStore["deleteObject"]>[0],
+    cancellation: NativeCancellation,
+  ): Promise<S3DeleteObjectOutput>;
+  pinObject(
+    input: PinObjectInput,
+    cancellation: NativeCancellation,
+  ): Promise<void>;
+  unpinObject(
+    input: UnpinObjectInput,
+    cancellation: NativeCancellation,
+  ): Promise<void>;
+  evictObject(
+    input: EvictObjectInput,
+    cancellation: NativeCancellation,
+  ): Promise<CacheRemoval>;
+  clearCache(cancellation: NativeCancellation): Promise<CacheRemoval>;
+  getCacheStats(cancellation: NativeCancellation): Promise<CacheStats>;
+  getObject(
+    input: NativeReadInput,
+    cancellation: NativeCancellation,
+  ): Promise<{ facts: NativeS3ReadOutput; body: NativeBody }>;
+  headObject(
+    input: NativeReadInput,
+    cancellation: NativeCancellation,
+  ): Promise<NativeS3ReadOutput>;
+}
+
 interface NativeAddon {
+  openS3(
+    options: S3OpenOptions,
+    cancellation: NativeCancellation,
+  ): Promise<NativeS3Store>;
   startS3Test(scenario: string): Promise<NativeS3Test>;
   NativeCancellation: new () => NativeCancellation;
   NativeUpload: new () => NativeUpload;

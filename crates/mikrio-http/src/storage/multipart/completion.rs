@@ -10,11 +10,17 @@ use super::{
     active_options, checksum_type, dto, error, identity, input, md5, number, upload, wire_type,
 };
 
-pub(in crate::storage) async fn complete(
-    storage: &Storage,
-    request: S3Request<dto::CompleteMultipartUploadInput>,
-) -> S3Result<S3Response<dto::CompleteMultipartUploadOutput>> {
-    let identity = identity(&request)?;
+pub(in crate::storage) fn parse<Id>(
+    request: &mut S3Request<dto::CompleteMultipartUploadInput>,
+    upload: impl FnOnce(
+        &str,
+        &str,
+        &str,
+        &http::HeaderMap,
+    ) -> S3Result<mikrio_core::multipart::UploadRequest<Id>>,
+    selection: impl FnOnce(Vec<SelectedPart>) -> Result<CompletionParts, mikrio_core::OperationError>,
+) -> S3Result<CompleteRequest<Id>> {
+    super::xml_key(&request.input.key)?;
     active_options(&request.headers)?;
 
     let bytes = &request
@@ -23,7 +29,7 @@ pub(in crate::storage) async fn complete(
         .ok_or_else(|| s3_error!(InternalError))?
         .0;
 
-    md5(&request, bytes)?;
+    md5(request, bytes)?;
 
     if request.headers.keys().any(|name| {
         if !name.as_str().starts_with("x-amz-checksum-") {
@@ -78,10 +84,11 @@ pub(in crate::storage) async fn complete(
             Some(ObjectChecksum::parse(algorithm, mode, &value).map_err(error::integrity_error)?);
     }
 
-    let input = request.input;
+    let input = &mut request.input;
 
     let parts = input
         .multipart_upload
+        .take()
         .and_then(|value| value.parts)
         .ok_or_else(|| s3_error!(MalformedXML))?;
 
@@ -102,7 +109,7 @@ pub(in crate::storage) async fn complete(
             &input.upload_id,
             &request.headers,
         )?,
-        parts: CompletionParts::new(parts).map_err(|error| error::operation(&error))?,
+        parts: selection(parts).map_err(|error| error::operation(&error))?,
         conditions: WriteConditions::new(
             input::header(&request.headers, "if-match")?,
             input::header(&request.headers, "if-none-match")?,
@@ -117,6 +124,17 @@ pub(in crate::storage) async fn complete(
         checksum,
         checksum_type,
     };
+
+    Ok(operation)
+}
+
+pub(in crate::storage) async fn complete(
+    storage: &Storage,
+    mut request: S3Request<dto::CompleteMultipartUploadInput>,
+) -> S3Result<S3Response<dto::CompleteMultipartUploadOutput>> {
+    let identity = identity(&request)?;
+    let operation = parse(&mut request, upload, CompletionParts::new)?;
+    let input = request.input;
 
     let origin = request
         .extensions

@@ -2,7 +2,7 @@ from collections.abc import Iterable, Mapping
 from datetime import datetime
 from os import PathLike
 from types import TracebackType
-from typing import Literal, Protocol, Self, final
+from typing import Any, Literal, Protocol, Self, final
 
 __all__ = [
     "Checksum",
@@ -85,6 +85,17 @@ __all__ = [
     "ObjectBody",
     "PutObjectOutput",
     "StorageError",
+    "CacheRemoval",
+    "CacheStats",
+    "Delivery",
+    "DeliverySummary",
+    "DeliveryWorker",
+    "ListDeliveriesOutput",
+    "S3DeleteObjectOutput",
+    "S3GetObjectOutput",
+    "S3HeadObjectOutput",
+    "S3Store",
+    "S3StoreInfo",
     "Store",
     "StoreInfo",
     "Tag",
@@ -355,9 +366,521 @@ class GetObjectAclOutput:
     def grants(self) -> tuple[AclGrant, ...]: ...
 
 class StorageError(Exception):
+    remote_status: int | None
+    remote_code: str | None
+    request_id: str | None
     code: str
     mutation_outcome: Literal["NotCommitted", "Committed", "Unknown", "Partial"] | None
     partial_result: DeleteObjectsProgress | None
+
+@final
+class S3StoreInfo:
+    @property
+    def store_id(self) -> str: ...
+    @property
+    def format_version(self) -> int: ...
+    @property
+    def directory(self) -> str: ...
+    @property
+    def region(self) -> str: ...
+    @property
+    def bucket(self) -> str: ...
+    @property
+    def expected_bucket_owner(self) -> str: ...
+    @property
+    def capacity_bytes(self) -> int: ...
+    @property
+    def min_free_bytes(self) -> int: ...
+    @property
+    def freshness(self) -> Literal["Strict", "Ttl", "Immutable"]: ...
+    @property
+    def ttl_seconds(self) -> int | None: ...
+    @property
+    def write_mode(self) -> Literal["WriteThrough", "WriteBack"]: ...
+    @property
+    def offline(self) -> bool: ...
+
+@final
+class S3DeleteObjectOutput:
+    @property
+    def version_id(self) -> str | None: ...
+    @property
+    def delete_marker(self) -> bool | None: ...
+
+@final
+class CacheRemoval:
+    @property
+    def entries_removed(self) -> int: ...
+    @property
+    def bytes_retired(self) -> int: ...
+    @property
+    def entries_skipped(self) -> int: ...
+
+@final
+class CacheStats:
+    @property
+    def capacity_bytes(self) -> int: ...
+    @property
+    def resident_bytes(self) -> int: ...
+    @property
+    def evictable_bytes(self) -> int: ...
+    @property
+    def pinned_bytes(self) -> int: ...
+    @property
+    def delivery_bytes(self) -> int: ...
+    @property
+    def reserved_bytes(self) -> int: ...
+    @property
+    def retired_bytes(self) -> int: ...
+    @property
+    def local_read_bytes(self) -> int: ...
+    @property
+    def remote_read_bytes(self) -> int: ...
+    @property
+    def remote_requests(self) -> int: ...
+    @property
+    def validation_requests(self) -> int: ...
+    @property
+    def evictions(self) -> int: ...
+    @property
+    def bypasses(self) -> int: ...
+
+@final
+class Delivery:
+    @property
+    def delivery_id(self) -> str: ...
+    @property
+    def bucket(self) -> str: ...
+    @property
+    def key(self) -> str: ...
+    @property
+    def state(
+        self,
+    ) -> Literal[
+        "Pending",
+        "Uploading",
+        "RetryScheduled",
+        "Uncertain",
+        "Blocked",
+        "Conflict",
+        "Confirmed",
+        "Discarded",
+    ]: ...
+    @property
+    def content_length(self) -> int: ...
+    @property
+    def sha256(self) -> str: ...
+    @property
+    def attempts(self) -> int: ...
+    @property
+    def accepted_at(self) -> datetime: ...
+    @property
+    def updated_at(self) -> datetime: ...
+    @property
+    def local_available(self) -> bool: ...
+    @property
+    def next_attempt_at(self) -> datetime | None: ...
+    @property
+    def last_error_code(self) -> str | None: ...
+    @property
+    def confirmed_at(self) -> datetime | None: ...
+    @property
+    def etag(self) -> str | None: ...
+    @property
+    def version_id(self) -> str | None: ...
+    @property
+    def cleanup_pending(self) -> bool: ...
+    @property
+    def orphan_risk(self) -> bool: ...
+
+@final
+class ListDeliveriesOutput:
+    @property
+    def items(self) -> tuple[Delivery, ...]: ...
+    @property
+    def next_continuation_token(self) -> str | None: ...
+
+@final
+class DeliverySummary:
+    @property
+    def complete(self) -> bool: ...
+    @property
+    def total(self) -> int: ...
+    @property
+    def confirmed(self) -> int: ...
+    @property
+    def pending(self) -> int: ...
+    @property
+    def uncertain(self) -> int: ...
+    @property
+    def blocked(self) -> int: ...
+    @property
+    def conflicts(self) -> int: ...
+    @property
+    def discarded(self) -> int: ...
+    @property
+    def timed_out(self) -> bool: ...
+
+@final
+class DeliveryWorker:
+    def __enter__(self) -> DeliveryWorker: ...
+    def __exit__(
+        self, _exception_type: object, exception: object, _traceback: object
+    ) -> Literal[False]: ...
+    def close(self) -> None: ...
+
+@final
+class S3Store:
+    @staticmethod
+    def open(
+        *,
+        directory: str | PathLike[str],
+        bucket: str,
+        region: str,
+        expected_bucket_owner: str,
+        capacity_bytes: int | None = None,
+        min_free_bytes: int | None = None,
+        create_if_missing: bool | None = None,
+        profile: str | None = None,
+        freshness: Literal["Strict", "Ttl", "Immutable"] | None = None,
+        ttl_seconds: int | None = None,
+        write_mode: Literal["WriteThrough", "WriteBack"] = "WriteThrough",
+        offline: bool = False,
+    ) -> S3Store: ...
+    @property
+    def info(self) -> S3StoreInfo: ...
+    def listen(
+        self,
+        *,
+        host: str | None = None,
+        port: int | None = None,
+        public_endpoint: str | None = None,
+        credentials: Credentials | None = None,
+    ) -> Server: ...
+    def boto3_client(self) -> Any: ...
+    def head_bucket(
+        self, *, bucket: str, expected_bucket_owner: str | None = None
+    ) -> HeadBucketOutput: ...
+    def list_objects_v2(
+        self,
+        *,
+        bucket: str,
+        expected_bucket_owner: str | None = None,
+        prefix: str | None = None,
+        delimiter: str | None = None,
+        max_keys: int | None = None,
+        continuation_token: str | None = None,
+        start_after: str | None = None,
+    ) -> ListObjectsV2Output: ...
+    def get_object(
+        self,
+        *,
+        bucket: str,
+        key: str,
+        expected_bucket_owner: str | None = None,
+        checksum_mode: Literal["ENABLED"] | None = None,
+        range: str | None = None,
+        part_number: int | None = None,
+        if_match: str | None = None,
+        if_none_match: str | None = None,
+        if_modified_since: datetime | None = None,
+        if_unmodified_since: datetime | None = None,
+        response_content_type: str | None = None,
+        response_content_encoding: str | None = None,
+        response_content_disposition: str | None = None,
+        response_content_language: str | None = None,
+        response_cache_control: str | None = None,
+        response_expires: datetime | None = None,
+    ) -> S3GetObjectOutput: ...
+    def head_object(
+        self,
+        *,
+        bucket: str,
+        key: str,
+        expected_bucket_owner: str | None = None,
+        checksum_mode: Literal["ENABLED"] | None = None,
+        range: str | None = None,
+        part_number: int | None = None,
+        if_match: str | None = None,
+        if_none_match: str | None = None,
+        if_modified_since: datetime | None = None,
+        if_unmodified_since: datetime | None = None,
+        response_content_type: str | None = None,
+        response_content_encoding: str | None = None,
+        response_content_disposition: str | None = None,
+        response_content_language: str | None = None,
+        response_cache_control: str | None = None,
+        response_expires: datetime | None = None,
+    ) -> S3HeadObjectOutput: ...
+    def put_object(
+        self,
+        *,
+        bucket: str,
+        key: str,
+        body: bytes | BinaryReader | Iterable[bytes | bytearray | memoryview],
+        expected_bucket_owner: str | None = None,
+        content_length: int | None = None,
+        content_type: str | None = None,
+        content_encoding: str | None = None,
+        content_disposition: str | None = None,
+        content_language: str | None = None,
+        cache_control: str | None = None,
+        expires: datetime | None = None,
+        metadata: Mapping[str, str] | None = None,
+        tags: Iterable[Tag] | None = None,
+        checksum_algorithm: Literal["CRC32", "CRC32C", "CRC64NVME", "SHA1", "SHA256"]
+        | None = None,
+        content_md5: str | None = None,
+        checksum_crc32: str | None = None,
+        checksum_crc32c: str | None = None,
+        checksum_sha1: str | None = None,
+        checksum_sha256: str | None = None,
+        checksum_crc64_nvme: str | None = None,
+        if_match: str | None = None,
+        if_none_match: str | None = None,
+    ) -> PutObjectOutput: ...
+    def delete_object(
+        self,
+        *,
+        bucket: str,
+        key: str,
+        expected_bucket_owner: str | None = None,
+        if_match: str | None = None,
+    ) -> S3DeleteObjectOutput: ...
+    def create_multipart_upload(
+        self,
+        *,
+        bucket: str,
+        key: str,
+        expected_bucket_owner: str | None = None,
+        content_type: str | None = None,
+        content_encoding: str | None = None,
+        content_disposition: str | None = None,
+        content_language: str | None = None,
+        cache_control: str | None = None,
+        expires: datetime | None = None,
+        metadata: Mapping[str, str] | None = None,
+        tags: Iterable[Tag] | None = None,
+        checksum_algorithm: Literal["CRC32", "CRC32C", "CRC64NVME", "SHA1", "SHA256"]
+        | None = None,
+        checksum_type: Literal["FULL_OBJECT", "COMPOSITE"] | None = None,
+    ) -> CreateMultipartUploadOutput: ...
+    def upload_part(
+        self,
+        *,
+        bucket: str,
+        key: str,
+        upload_id: str,
+        part_number: int,
+        body: bytes | BinaryReader | Iterable[bytes | bytearray | memoryview],
+        expected_bucket_owner: str | None = None,
+        content_length: int | None = None,
+        checksum_algorithm: Literal["CRC32", "CRC32C", "CRC64NVME", "SHA1", "SHA256"]
+        | None = None,
+        content_md5: str | None = None,
+        checksum_crc32: str | None = None,
+        checksum_crc32c: str | None = None,
+        checksum_sha1: str | None = None,
+        checksum_sha256: str | None = None,
+        checksum_crc64_nvme: str | None = None,
+    ) -> UploadPartOutput: ...
+    def complete_multipart_upload(
+        self,
+        *,
+        bucket: str,
+        key: str,
+        upload_id: str,
+        parts: Iterable[CompletedPart],
+        expected_bucket_owner: str | None = None,
+        if_match: str | None = None,
+        if_none_match: str | None = None,
+        content_length: int | None = None,
+        checksum_type: Literal["FULL_OBJECT", "COMPOSITE"] | None = None,
+        checksum_crc32: str | None = None,
+        checksum_crc32c: str | None = None,
+        checksum_sha1: str | None = None,
+        checksum_sha256: str | None = None,
+        checksum_crc64_nvme: str | None = None,
+    ) -> CompleteMultipartUploadOutput: ...
+    def abort_multipart_upload(
+        self,
+        *,
+        bucket: str,
+        key: str,
+        upload_id: str,
+        expected_bucket_owner: str | None = None,
+    ) -> AbortMultipartUploadOutput: ...
+    def list_parts(
+        self,
+        *,
+        bucket: str,
+        key: str,
+        upload_id: str,
+        expected_bucket_owner: str | None = None,
+        part_number_marker: int | None = None,
+        max_parts: int | None = None,
+    ) -> ListPartsOutput: ...
+    def list_multipart_uploads(
+        self,
+        *,
+        bucket: str,
+        expected_bucket_owner: str | None = None,
+        prefix: str | None = None,
+        delimiter: str | None = None,
+        key_marker: str | None = None,
+        upload_id_marker: str | None = None,
+        max_uploads: int | None = None,
+    ) -> ListMultipartUploadsOutput: ...
+    def get_cache_stats(self) -> CacheStats: ...
+    def pin_object(self, *, bucket: str, key: str) -> None: ...
+    def unpin_object(self, *, bucket: str, key: str) -> None: ...
+    def evict_object(self, *, bucket: str, key: str) -> CacheRemoval: ...
+    def clear_cache(self) -> CacheRemoval: ...
+    def enqueue_object(
+        self,
+        *,
+        bucket: str,
+        key: str,
+        delivery_id: str,
+        body: bytes | BinaryReader | Iterable[bytes | bytearray | memoryview],
+        content_length: int,
+        expected_bucket_owner: str | None = None,
+        content_type: str | None = None,
+        content_encoding: str | None = None,
+        content_disposition: str | None = None,
+        content_language: str | None = None,
+        cache_control: str | None = None,
+        expires: datetime | None = None,
+        metadata: Mapping[str, str] | None = None,
+        checksum_algorithm: Literal["CRC32", "CRC32C", "CRC64NVME", "SHA1", "SHA256"]
+        | None = None,
+        content_md5: str | None = None,
+        checksum_crc32: str | None = None,
+        checksum_crc32c: str | None = None,
+        checksum_sha1: str | None = None,
+        checksum_sha256: str | None = None,
+        checksum_crc64_nvme: str | None = None,
+    ) -> Delivery: ...
+    def get_delivery(self, *, delivery_id: str) -> Delivery: ...
+    def get_delivery_body(self, *, delivery_id: str) -> ObjectBody: ...
+    def list_deliveries(
+        self,
+        *,
+        key: str | None = None,
+        state: Literal[
+            "Pending",
+            "Uploading",
+            "RetryScheduled",
+            "Uncertain",
+            "Blocked",
+            "Conflict",
+            "Confirmed",
+            "Discarded",
+        ]
+        | None = None,
+        max_results: int | None = None,
+        continuation_token: str | None = None,
+    ) -> ListDeliveriesOutput: ...
+    def retry_delivery(self, *, delivery_id: str) -> Delivery: ...
+    def discard_delivery(self, *, delivery_id: str, sha256: str) -> Delivery: ...
+    def start_delivery(self) -> DeliveryWorker: ...
+    def flush_deliveries(self, *, timeout_ms: int) -> DeliverySummary: ...
+    def close(self) -> None: ...
+    def __enter__(self) -> Self: ...
+    def __exit__(
+        self,
+        _exception_type: type[BaseException] | None,
+        exception: BaseException | None,
+        _traceback: TracebackType | None,
+    ) -> Literal[False]: ...
+
+@final
+class S3GetObjectOutput:
+    @property
+    def etag(self) -> str: ...
+    @property
+    def body(self) -> ObjectBody: ...
+    @property
+    def content_length(self) -> int: ...
+    @property
+    def last_modified(self) -> datetime: ...
+    @property
+    def metadata(self) -> Mapping[str, str]: ...
+    @property
+    def tag_count(self) -> int | None: ...
+    @property
+    def version_id(self) -> str | None: ...
+    @property
+    def content_type(self) -> str | None: ...
+    @property
+    def content_encoding(self) -> str | None: ...
+    @property
+    def content_disposition(self) -> str | None: ...
+    @property
+    def content_language(self) -> str | None: ...
+    @property
+    def cache_control(self) -> str | None: ...
+    @property
+    def content_range(self) -> str | None: ...
+    @property
+    def expires(self) -> datetime | None: ...
+    @property
+    def parts_count(self) -> int | None: ...
+    @property
+    def checksum_type(self) -> Literal["FULL_OBJECT", "COMPOSITE"] | None: ...
+    @property
+    def checksum_crc32(self) -> str | None: ...
+    @property
+    def checksum_crc32c(self) -> str | None: ...
+    @property
+    def checksum_sha1(self) -> str | None: ...
+    @property
+    def checksum_sha256(self) -> str | None: ...
+    @property
+    def checksum_crc64_nvme(self) -> str | None: ...
+
+@final
+class S3HeadObjectOutput:
+    @property
+    def etag(self) -> str: ...
+    @property
+    def content_length(self) -> int: ...
+    @property
+    def last_modified(self) -> datetime: ...
+    @property
+    def metadata(self) -> Mapping[str, str]: ...
+    @property
+    def tag_count(self) -> int | None: ...
+    @property
+    def version_id(self) -> str | None: ...
+    @property
+    def content_type(self) -> str | None: ...
+    @property
+    def content_encoding(self) -> str | None: ...
+    @property
+    def content_disposition(self) -> str | None: ...
+    @property
+    def content_language(self) -> str | None: ...
+    @property
+    def cache_control(self) -> str | None: ...
+    @property
+    def content_range(self) -> str | None: ...
+    @property
+    def expires(self) -> datetime | None: ...
+    @property
+    def parts_count(self) -> int | None: ...
+    @property
+    def checksum_type(self) -> Literal["FULL_OBJECT", "COMPOSITE"] | None: ...
+    @property
+    def checksum_crc32(self) -> str | None: ...
+    @property
+    def checksum_crc32c(self) -> str | None: ...
+    @property
+    def checksum_sha1(self) -> str | None: ...
+    @property
+    def checksum_sha256(self) -> str | None: ...
+    @property
+    def checksum_crc64_nvme(self) -> str | None: ...
 
 @final
 class StoreInfo:
@@ -831,6 +1354,28 @@ class ObjectBody:
 @final
 class PutObjectOutput:
     @property
+    def delivery_id(self) -> str | None: ...
+    @property
+    def delivery_state(
+        self,
+    ) -> (
+        Literal[
+            "Pending",
+            "Uploading",
+            "RetryScheduled",
+            "Uncertain",
+            "Blocked",
+            "Conflict",
+            "Confirmed",
+            "Discarded",
+        ]
+        | None
+    ): ...
+    @property
+    def version_id(self) -> str | None: ...
+    @property
+    def checksum_type(self) -> Literal["COMPOSITE", "FULL_OBJECT"] | None: ...
+    @property
     def etag(self) -> str: ...
     @property
     def checksum_crc32(self) -> str | None: ...
@@ -1105,6 +1650,26 @@ class UploadPartCopyOutput:
 @final
 class CompleteMultipartUploadOutput:
     @property
+    def delivery_id(self) -> str | None: ...
+    @property
+    def delivery_state(
+        self,
+    ) -> (
+        Literal[
+            "Pending",
+            "Uploading",
+            "RetryScheduled",
+            "Uncertain",
+            "Blocked",
+            "Conflict",
+            "Confirmed",
+            "Discarded",
+        ]
+        | None
+    ): ...
+    @property
+    def version_id(self) -> str | None: ...
+    @property
     def etag(self) -> str: ...
     @property
     def checksum_type(self) -> Literal["FULL_OBJECT", "COMPOSITE"]: ...
@@ -1155,9 +1720,9 @@ class MultipartUploadSummary:
     @property
     def checksum_algorithm(
         self,
-    ) -> Literal["CRC32", "CRC32C", "CRC64NVME", "SHA1", "SHA256"]: ...
+    ) -> Literal["CRC32", "CRC32C", "CRC64NVME", "SHA1", "SHA256"] | None: ...
     @property
-    def checksum_type(self) -> Literal["FULL_OBJECT", "COMPOSITE"]: ...
+    def checksum_type(self) -> Literal["FULL_OBJECT", "COMPOSITE"] | None: ...
 
 @final
 class ListPartsOutput:

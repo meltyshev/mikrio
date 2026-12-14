@@ -2,7 +2,7 @@
 
 use std::io::{self, Write};
 
-use mikrio::{AccessKeyInfo, PrincipalInfo, Server, Timestamp};
+use mikrio::{AccessKeyInfo, PrincipalInfo, S3StoreInfo, Server, Timestamp, WriteMode};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -10,12 +10,19 @@ use crate::command::ResultValue;
 use crate::diagnostics::Diagnostic;
 use crate::failure::Failure;
 
+struct S3Mode {
+    write_mode: WriteMode,
+    offline: bool,
+    worker: bool,
+}
+
 pub(crate) struct Reporter<W, E> {
     stdout: W,
     stderr: E,
     json: bool,
     command: Option<&'static str>,
     exit: u8,
+    s3: Option<S3Mode>,
 }
 
 impl<W: Write, E: Write> Reporter<W, E> {
@@ -31,6 +38,7 @@ impl<W: Write, E: Write> Reporter<W, E> {
             json,
             command,
             exit: 0,
+            s3: None,
         }
     }
 
@@ -106,8 +114,10 @@ impl<W: Write, E: Write> Reporter<W, E> {
             return self.stdout.flush();
         }
 
-        let result = result_json(result)?;
+        self.value(&result_json(result)?)
+    }
 
+    pub(crate) fn value(&mut self, result: &Value) -> io::Result<()> {
         if self.json {
             return write_json(
                 &mut self.stdout,
@@ -120,14 +130,21 @@ impl<W: Write, E: Write> Reporter<W, E> {
             );
         }
 
-        if result == json!({}) {
+        if self.command == Some("cache stats") {
+            writeln!(
+                self.stdout,
+                "Space usage covers the directory. Traffic, evictions and bypasses count only this inspection."
+            )?;
+        }
+
+        if result == &json!({}) {
             writeln!(
                 self.stdout,
                 "{} completed",
                 self.command.unwrap_or("command")
             )?;
         } else {
-            serde_json::to_writer_pretty(&mut self.stdout, &result)?;
+            serde_json::to_writer_pretty(&mut self.stdout, result)?;
             writeln!(self.stdout)?;
         }
 
@@ -164,6 +181,52 @@ impl<W: Write, E: Write> Reporter<W, E> {
         self.stderr.flush()
     }
 
+    pub(crate) fn delivery_ready(&mut self) -> io::Result<()> {
+        if self.json {
+            return write_json(
+                &mut self.stdout,
+                &json!({"schemaVersion": 1, "event": "ready", "command": self.command}),
+            );
+        }
+
+        writeln!(self.stderr, "Delivery worker ready")?;
+        self.stderr.flush()
+    }
+
+    pub(crate) fn s3_mode(&mut self, info: &S3StoreInfo, worker: bool) -> io::Result<()> {
+        self.s3 = Some(S3Mode {
+            write_mode: info.write_mode(),
+            offline: info.offline(),
+            worker,
+        });
+
+        if self.json {
+            return Ok(());
+        }
+
+        if info.offline() {
+            writeln!(
+                self.stderr,
+                "Offline: reads and listings show only locally retained data."
+            )?;
+        }
+
+        if info.write_mode() == WriteMode::WriteBack {
+            writeln!(
+                self.stderr,
+                "Write-back: successful writes are local. Check delivery before relying on S3 visibility."
+            )?;
+
+            writeln!(
+                self.stderr,
+                "Delivery worker: {}",
+                if worker { "running" } else { "disabled" }
+            )?;
+        }
+
+        self.stderr.flush()
+    }
+
     pub(crate) fn ready(&mut self, server: &Server, generated_credentials: bool) -> io::Result<()> {
         if self.json {
             let mut record = json!({
@@ -172,6 +235,12 @@ impl<W: Write, E: Write> Reporter<W, E> {
                 "endpoint": server.endpoint(),
                 "region": server.region(),
             });
+
+            if let Some(mode) = &self.s3 {
+                record["writeMode"] = json!(mode.write_mode.as_str());
+                record["offline"] = json!(mode.offline);
+                record["worker"] = json!(mode.worker);
+            }
 
             if generated_credentials {
                 record["credentials"] = json!({
@@ -277,7 +346,7 @@ fn key_json(key: &AccessKeyInfo) -> io::Result<Value> {
     }))
 }
 
-fn page_json(name: &str, values: Vec<Value>, token: Option<&str>) -> Value {
+pub(crate) fn page_json(name: &str, values: Vec<Value>, token: Option<&str>) -> Value {
     let mut page = json!({});
     page[name] = Value::Array(values);
 
@@ -288,7 +357,7 @@ fn page_json(name: &str, values: Vec<Value>, token: Option<&str>) -> Value {
     page
 }
 
-fn timestamp(value: Timestamp) -> io::Result<String> {
+pub(crate) fn timestamp(value: Timestamp) -> io::Result<String> {
     let instant = time::OffsetDateTime::from_unix_timestamp_nanos(
         i128::from(value.as_unix_millis()) * 1_000_000,
     )

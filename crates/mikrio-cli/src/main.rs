@@ -6,6 +6,7 @@ use std::process::ExitCode;
 use mikrio::{ListenOptions, Store};
 
 mod arguments;
+mod child;
 mod command;
 mod configuration;
 mod diagnostics;
@@ -13,6 +14,7 @@ mod failure;
 mod input;
 mod presentation;
 mod runner;
+mod s3;
 mod shutdown;
 mod stdio;
 
@@ -77,29 +79,36 @@ fn main() -> ExitCode {
 
     let (mut diagnostics, dispatch) = Diagnostics::new();
 
-    tracing::dispatcher::with_default(&dispatch, || {
-        runtime.block_on(run(arguments, &mut reporter, &mut diagnostics));
+    let status = tracing::dispatcher::with_default(&dispatch, || {
+        runtime.block_on(run(arguments, &mut reporter, &mut diagnostics))
     });
 
     finish_diagnostics(&mut diagnostics, &mut reporter, false);
     // Explicit close attempts and owned input tasks settle before destruction.
     drop(runtime);
-    ExitCode::from(reporter.exit())
+    status.map_or_else(|| ExitCode::from(reporter.exit()), child::exit_code)
 }
 
 async fn run(
     arguments: Arguments,
     reporter: &mut Reporter<impl Write, impl Write>,
     diagnostics: &mut Diagnostics,
-) {
+) -> Option<i32> {
     let Ok(mut shutdown) = Shutdown::register() else {
         reporter.error(&Failure::io(
             Phase::Open,
             "cannot register shutdown signals",
         ));
 
-        return;
+        return None;
     };
+
+    if arguments.command.starts_with("s3 ")
+        || arguments.command.starts_with("cache ")
+        || arguments.command.starts_with("delivery ")
+    {
+        return s3::run(arguments, shutdown, reporter, diagnostics).await;
+    }
 
     let cancellation = shutdown.cancellation();
 
@@ -110,26 +119,26 @@ async fn run(
         Ok(request) => request,
         Err(error) => {
             reporter.error(&error);
-            return;
+            return None;
         }
     };
 
     if shutdown.is_requested().await {
         reporter.error(&Failure::interrupted(Phase::Input));
-        return;
+        return None;
     }
 
     let store = match shutdown.settle(Store::open(request.open)).await {
         Ok(store) => store,
         Err(error) => {
             reporter.error(&Failure::storage(Phase::Open, &error, false));
-            return;
+            return None;
         }
     };
 
     if !bootstrap(&store, request.buckets, &mut shutdown, reporter).await {
         close(&store, reporter, diagnostics, false).await;
-        return;
+        return None;
     }
 
     if let Operation::Serve {
@@ -148,7 +157,7 @@ async fn run(
         .await;
 
         close(&store, reporter, diagnostics, false).await;
-        return;
+        return None;
     }
 
     let mutation = request.operation.is_mutation();
@@ -176,6 +185,7 @@ async fn run(
     }
 
     close(&store, reporter, diagnostics, completed_mutation).await;
+    None
 }
 
 async fn bootstrap(
@@ -232,6 +242,23 @@ async fn serve(
         }
     };
 
+    serve_ready(
+        server,
+        generated_credentials,
+        shutdown,
+        reporter,
+        diagnostics,
+    )
+    .await;
+}
+
+async fn serve_ready(
+    server: mikrio::Server,
+    generated_credentials: bool,
+    shutdown: &mut Shutdown,
+    reporter: &mut Reporter<impl Write, impl Write>,
+    diagnostics: &mut Diagnostics,
+) {
     if shutdown.is_requested().await {
         reporter.error(&Failure::interrupted(Phase::Open));
     } else if reporter.ready(&server, generated_credentials).is_err() {
@@ -241,11 +268,7 @@ async fn serve(
             tokio::select! {
                 () = shutdown.wait() => break,
                 result = server.closed() => {
-                    match result {
-                        Ok(()) => reporter.error(&Failure::io(Phase::Operation, "listener stopped without a shutdown request")),
-                        Err(error) => reporter.error(&Failure::storage(Phase::Operation, &error, false)),
-                    }
-
+                    reporter.error(&listener_failure(result));
                     break;
                 }
                 Some(record) = diagnostics.receive() => {
@@ -260,6 +283,16 @@ async fn serve(
 
     if let Err(error) = server.close().await {
         reporter.error(&Failure::storage(Phase::Close, &error, false));
+    }
+}
+
+fn listener_failure(result: Result<(), mikrio::StorageError>) -> Failure {
+    match result {
+        Ok(()) => Failure::io(
+            Phase::Operation,
+            "listener stopped without a shutdown request",
+        ),
+        Err(error) => Failure::storage(Phase::Operation, &error, false),
     }
 }
 

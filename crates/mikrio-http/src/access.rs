@@ -58,23 +58,27 @@ impl S3Auth for Access {
                     .ok_or_else(|| s3_error!(InvalidAccessKeyId))?,
             };
 
-        let secret = SecretKey::from(signing.secret().expose());
-
-        REQUEST_KEY
-            .try_with(|slot| {
-                let mut slot = slot.borrow_mut();
-
-                if slot.is_some() {
-                    return Err(s3_error!(AccessDenied));
-                }
-
-                *slot = Some((key.to_owned(), signing));
-                Ok(())
-            })
-            .map_err(|_| s3_error!(InternalError))??;
-
-        Ok(secret)
+        register(key, signing)
     }
+}
+
+pub(super) fn register(key: &str, signing: SigningKey) -> S3Result<SecretKey> {
+    let secret = SecretKey::from(signing.secret().expose());
+
+    REQUEST_KEY
+        .try_with(|slot| {
+            let mut slot = slot.borrow_mut();
+
+            if slot.is_some() {
+                return Err(s3_error!(AccessDenied));
+            }
+
+            *slot = Some((key.to_owned(), signing));
+            Ok(())
+        })
+        .map_err(|_| s3_error!(InternalError))??;
+
+    Ok(secret)
 }
 
 #[async_trait::async_trait]

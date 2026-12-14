@@ -1,0 +1,16 @@
+Operate durable submissions in an existing S3 directory
+
+Usage: mikrio delivery [OPTIONS] <COMMAND>
+
+Commands:
+  run      Deliver pending files until shutdown
+  list     List receipts in acceptance order
+  get      Inspect a receipt without contacting S3
+  retry    Schedule another safe attempt or proof
+  discard  Abandon local custody without deleting any remote object
+  flush    Wait for current work without starting a worker
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+      --json  Emit schema 1 JSON results and diagnostics
+  -h, --help  Print help

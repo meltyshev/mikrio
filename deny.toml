@@ -24,6 +24,28 @@ name = "xxhash-rust"
 version = "=0.8.21"
 allow = ["BSL-1.0"]
 
+# The S3 client's TLS provider and certificate verifier. Include the upstream
+# ISC and bundled AWS-LC notices with native distributions.
+[[licenses.exceptions]]
+name = "aws-lc-rs"
+version = "=1.19.0"
+allow = ["ISC"]
+
+[[licenses.exceptions]]
+name = "aws-lc-sys"
+version = "=0.47.0"
+allow = ["ISC", "BSD-3-Clause"]
+
+[[licenses.exceptions]]
+name = "rustls-webpki"
+version = "=0.103.17"
+allow = ["ISC"]
+
+[[licenses.exceptions]]
+name = "untrusted"
+version = "=0.9.0"
+allow = ["ISC"]
+
 [bans]
 multiple-versions = "deny"
 wildcards = "deny"

@@ -1,7 +1,6 @@
--- Storage format 1. Initialization executes this schema in one transaction.
--- The caller configures the connection, owns BEGIN/COMMIT, inserts store metadata
--- and initial maintenance rows, and validates foreign keys before publication.
--- Do not add IF NOT EXISTS: an unexpected existing schema must fail validation.
+-- Local storage format 1.
+-- The caller owns the transaction, inserts metadata and maintenance rows,
+-- and checks foreign keys before commit. Omit IF NOT EXISTS so collisions fail.
 
 CREATE TABLE store_metadata (
     singleton_id           INTEGER PRIMARY KEY CHECK (singleton_id = 1),

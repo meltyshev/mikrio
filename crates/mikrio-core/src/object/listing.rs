@@ -51,6 +51,7 @@ pub struct ListedObject {
     pub size: u64,
     pub etag: String,
     pub last_modified: EpochMillis,
+    pub storage_class: Option<String>,
 }
 
 /// One consistent page; subsequent requests observe a new live snapshot.

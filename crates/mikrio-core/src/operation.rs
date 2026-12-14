@@ -20,6 +20,9 @@ pub enum OperationFailure {
     NoSuchPublicAccessBlockConfiguration,
     NoSuchKey,
     NoSuchUpload,
+    DeliveryConflict,
+    NoSuchDelivery,
+    BodyUnavailable,
     OperationAborted,
     InvalidPart,
     InvalidPartOrder,
@@ -49,11 +52,23 @@ pub enum MutationOutcome {
 }
 
 /// Cache fields retained from the authorized conditional-read snapshot.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct CacheValidators {
     pub etag: String,
     pub cache_control: Option<String>,
     pub expires: Option<EpochMillis>,
+}
+
+impl CacheValidators {
+    pub(crate) fn new(etag: &str, representation: &crate::object::Representation) -> Self {
+        let fields = representation.fields();
+
+        Self {
+            etag: etag.to_owned(),
+            cache_control: fields.cache_control.clone(),
+            expires: fields.expires,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -119,16 +134,9 @@ impl OperationError {
         self.part_counts
     }
 
-    pub(crate) fn not_modified(selected: &crate::object::StoredObject) -> Self {
-        let representation = selected.representation.fields();
+    pub(crate) fn not_modified(etag: &str, representation: &crate::object::Representation) -> Self {
         let mut error = Self::new(OperationFailure::NotModified);
-
-        error.cache_validators = Some(Box::new(CacheValidators {
-            etag: selected.etag.clone(),
-            cache_control: representation.cache_control.clone(),
-            expires: representation.expires,
-        }));
-
+        error.cache_validators = Some(Box::new(CacheValidators::new(etag, representation)));
         error
     }
 
@@ -187,6 +195,9 @@ impl OperationFailure {
             OperationFailure::NoSuchPublicAccessBlockConfiguration => {
                 "bucket has no public access block configuration"
             }
+            OperationFailure::DeliveryConflict => "delivery ID or destination is reserved",
+            OperationFailure::NoSuchDelivery => "delivery does not exist",
+            OperationFailure::BodyUnavailable => "delivery body is no longer retained",
             OperationFailure::NoSuchUpload => "multipart upload does not exist",
             OperationFailure::OperationAborted => "a conflicting operation is in progress",
             OperationFailure::InvalidPart => "selected multipart part does not match",

@@ -1,3 +1,4 @@
+import type { DeliveryState } from "./s3.cjs";
 import type {
   Tag,
   ChecksumAlgorithm,
@@ -185,6 +186,9 @@ export interface UploadPartCopyOutput {
 }
 
 export interface CompleteMultipartUploadOutput {
+  readonly versionId?: string | undefined;
+  readonly deliveryId?: string | undefined;
+  readonly deliveryState?: DeliveryState | undefined;
   readonly etag: string;
   readonly checksumType: ChecksumType;
   readonly checksumCrc32?: string | undefined;
@@ -213,8 +217,8 @@ export interface MultipartUploadSummary {
   readonly key: string;
   readonly uploadId: string;
   readonly initiated: Date;
-  readonly checksumAlgorithm: ChecksumAlgorithm;
-  readonly checksumType: ChecksumType;
+  readonly checksumAlgorithm?: ChecksumAlgorithm | undefined;
+  readonly checksumType?: ChecksumType | undefined;
 }
 
 export interface ListPartsOutput {

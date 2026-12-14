@@ -9,6 +9,22 @@ mod faults;
 #[cfg(test)]
 use faults::{Effect, Phase};
 
+#[cfg(all(unix, feature = "s3"))]
+pub(crate) fn volume(path: &Path) -> io::Result<(u64, u64)> {
+    let stats = rustix::fs::statvfs(path)?;
+
+    let bytes = |blocks: u64| {
+        blocks
+            .checked_mul(stats.f_frsize)
+            .ok_or_else(|| io::Error::other("volume size overflow"))
+    };
+
+    Ok((bytes(stats.f_blocks)?, bytes(stats.f_bavail)?))
+}
+
+#[cfg(all(windows, feature = "s3"))]
+pub(crate) use crate::windows::volume;
+
 /// An open directory used for relative, same-filesystem publication.
 ///
 /// This internal primitive does not infer ownership from a filename. Its caller

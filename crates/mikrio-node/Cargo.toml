@@ -24,8 +24,11 @@ name = "node_stream_probe"
 path = "examples/stream_probe.rs"
 crate-type = ["cdylib"]
 
+[features]
+s3-fixture = []
+
 [dependencies]
-mikrio = { version = "=0.1.3", path = "../mikrio", features = ["testing"] }
+mikrio = { version = "=0.1.3", path = "../mikrio", features = ["s3", "testing"] }
 mikrio-embed = { version = "=0.1.3", path = "../mikrio-embed" }
 napi.workspace = true
 napi-derive.workspace = true

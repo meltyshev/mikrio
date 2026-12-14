@@ -62,6 +62,16 @@ export default defineConfig({
           ],
         },
         {
+          label: "Existing S3 buckets",
+          items: [
+            { slug: "guides/s3-cache", label: "Cache an object with boto3" },
+            {
+              slug: "guides/offline-upload",
+              label: "Queue an upload offline in Node.js",
+            },
+          ],
+        },
+        {
           label: "S3 testing",
           items: [
             { slug: "guides/testing", label: "Test S3 failures" },

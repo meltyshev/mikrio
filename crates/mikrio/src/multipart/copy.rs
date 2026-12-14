@@ -273,7 +273,7 @@ impl crate::Store {
         &self,
         input: UploadPartCopyInput,
     ) -> Result<UploadPartCopyOutput, StorageError> {
-        let upload = input.upload.into_core();
+        let upload = input.upload.into_core()?;
         let (source_bucket, source_key) = input.copy_source.into_core();
 
         let output = self

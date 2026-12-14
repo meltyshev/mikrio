@@ -106,6 +106,16 @@ pub(crate) struct OptionalU64 {
     value: u64,
 }
 
+impl<T: Into<u64>> From<Option<T>> for OptionalU64 {
+    fn from(value: Option<T>) -> Self {
+        value.map_or_else(Self::default, |value| Self {
+            present: 1,
+            reserved: 0,
+            value: value.into(),
+        })
+    }
+}
+
 impl OptionalU64 {
     fn get(self) -> Result<Option<u64>, Error> {
         optional(self.present, self.reserved, self.value)
@@ -689,7 +699,30 @@ macro_rules! release {
     };
 }
 
-// These modules use the input-layout and release macros defined above.
+// The two store handles have distinct types and lifetimes. Share only the
+// operations with exactly the same input validation and output ownership.
+macro_rules! store_operation {
+    ($local:ident, $remote:ident, ($store:ident, $($arg:ident: $ty:ty),+ $(,)?) $body:block) => {
+        /// # Safety
+        /// Keep the handle and declared input bytes live and immutable. All slots
+        /// must be aligned, writable and disjoint as specified in the header.
+        #[unsafe(no_mangle)]
+        unsafe extern "C" fn $local(
+            $store: *const StoreHandle,
+            $($arg: $ty),+
+        ) -> u32 $body
+
+        /// # Safety
+        /// Keep the handle and declared input bytes live and immutable. All slots
+        /// must be aligned, writable and disjoint as specified in the header.
+        #[unsafe(no_mangle)]
+        unsafe extern "C" fn $remote(
+            $store: *const $crate::abi::s3::S3StoreHandle,
+            $($arg: $ty),+
+        ) -> u32 $body
+    };
+}
+
 mod access_configuration;
 mod admin;
 mod cors;
@@ -700,6 +733,7 @@ mod listing;
 mod multipart;
 mod object_attributes;
 mod object_tagging;
+mod s3;
 
 #[cfg(test)]
 mod tests;
@@ -860,13 +894,7 @@ pub(crate) unsafe extern "C" fn mikrio_v1_read_output_view(value: *const ReadOut
         cache_control: Span::optional(facts.cache_control()),
         expires: OptionalI64::from_timestamp(facts.expires()),
         content_range: Span::optional(facts.content_range()),
-        parts_count: facts
-            .parts_count()
-            .map_or_else(OptionalU64::default, |value| OptionalU64 {
-                present: 1,
-                reserved: 0,
-                value: u64::from(value),
-            }),
+        parts_count: facts.parts_count().into(),
         checksum_crc32: Span::optional(facts.checksum_crc32()),
         checksum_crc32c: Span::optional(facts.checksum_crc32c()),
         checksum_sha1: Span::optional(facts.checksum_sha1()),
@@ -887,10 +915,10 @@ fn parse_checksum_algorithm(value: &str) -> Result<mikrio::ChecksumAlgorithm, Er
     }
 }
 
-unsafe fn put_input(
+unsafe fn put_builder(
     input: &PutInput,
     source: mikrio::BodySource,
-) -> Result<mikrio::PutObjectInput, Error> {
+) -> Result<mikrio::PutObjectInputBuilder, Error> {
     // SAFETY: entry validated the sized input; every nested span/array remains
     // readable until return and is copied into the owned facade builder.
     unsafe {
@@ -980,21 +1008,16 @@ unsafe fn put_input(
             builder = builder.if_none_match(value);
         }
 
-        builder.build().map_err(Error::from)
+        Ok(builder)
     }
 }
 
-/// # Safety
-/// Follow `include/mikrio.h`: keep handles and declared input bytes live and
-/// immutable for this call. Input records and arrays must be aligned; output
-/// slots must be aligned, writable and disjoint. Do not race handle release.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mikrio_v1_store_begin_put_object(
-    store: *const StoreHandle,
+store_operation!(mikrio_v1_store_begin_put_object, mikrio_v1_s3_store_begin_put_object, (
+    store,
     input: *const PutInput,
     result: *mut *mut WriterHandle,
     error: *mut *mut Error,
-) -> u32 {
+) {
     // SAFETY: live handle, sized borrowed input and disjoint writable outputs.
     unsafe {
         entry(error, Some(MutationOutcome::NotCommitted), || {
@@ -1004,14 +1027,19 @@ pub(crate) unsafe extern "C" fn mikrio_v1_store_begin_put_object(
 
             let (upload, source) = mikrio_embed::upload::Upload::channel();
 
-            let input = put_input(&input, source)?;
+            let input = put_builder(&input, source)?.build()?;
 
-            let writer = Writer::begin(owner, upload, input)?;
+            let store = owner.store.clone();
+
+            let writer = Writer::begin(&owner.runtime, upload, async move {
+                store.put_object(input).await
+            })?;
+
             *result = Box::into_raw(Box::new(WriterHandle(ProcessBound::new(writer))));
             Ok(())
         })
     }
-}
+});
 
 /// # Safety
 /// Serialize access to the live, aligned writer, including against release.
@@ -1225,6 +1253,24 @@ pub(crate) unsafe extern "C" fn mikrio_v1_store_get_object(
     }
 }
 
+unsafe fn delete_input(input: &DeleteInput) -> Result<mikrio::DeleteObjectInput, Error> {
+    // SAFETY: the caller keeps the nested string spans live through conversion.
+    unsafe {
+        let mut builder =
+            mikrio::DeleteObjectInput::builder(input.bucket.text()?, input.key.text()?);
+
+        if let Some(value) = input.expected_bucket_owner.optional_text()? {
+            builder = builder.expected_bucket_owner(value);
+        }
+
+        if let Some(value) = input.if_match.optional_text()? {
+            builder = builder.if_match(value);
+        }
+
+        Ok(builder.build()?)
+    }
+}
+
 /// # Safety
 /// Follow `include/mikrio.h`: keep handles and declared input bytes live and
 /// immutable for this call. Input records and arrays must be aligned; output
@@ -1241,19 +1287,7 @@ pub(crate) unsafe extern "C" fn mikrio_v1_store_delete_object(
             let owner = required(store)?.0.get()?;
             let input = sized(input)?;
 
-            let mut builder =
-                mikrio::DeleteObjectInput::builder(input.bucket.text()?, input.key.text()?);
-
-            if let Some(value) = input.expected_bucket_owner.optional_text()? {
-                builder = builder.expected_bucket_owner(value);
-            }
-
-            if let Some(value) = input.if_match.optional_text()? {
-                builder = builder.if_match(value);
-            }
-
-            let input = builder.build()?;
-
+            let input = delete_input(&input)?;
             owner.mutate(|store| async move { store.delete_object(input).await })?;
             Ok(())
         })

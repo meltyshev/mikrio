@@ -1,0 +1,12 @@
+Validate and protect one current object
+
+Usage: mikrio cache pin [OPTIONS] --key <KEY> <DIR>
+
+Arguments:
+  <DIR>  Managed store directory
+
+Options:
+      --json            Emit schema 1 JSON results and diagnostics
+      --key <KEY>       Literal object key
+      --profile <NAME>  AWS profile for the origin connection
+  -h, --help            Print help

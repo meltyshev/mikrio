@@ -1,7 +1,7 @@
 //! Authenticated multipart adapters; all durable state belongs to the core worker.
 
-mod completion;
-mod listing;
+pub(super) mod completion;
+pub(super) mod listing;
 
 use mikrio_core::integrity::{
     ChecksumAlgorithm, ChecksumType, ExpectedDigests, PutIntegrity, PutIntegrityInput,
@@ -34,16 +34,25 @@ fn checksum_type(headers: &http::HeaderMap) -> S3Result<Option<ChecksumType>> {
     }
 }
 
-fn wire_type(value: ChecksumType) -> dto::ChecksumType {
+pub(super) fn wire_type(value: ChecksumType) -> dto::ChecksumType {
     dto::ChecksumType::from_static(match value {
         ChecksumType::FullObject => "FULL_OBJECT",
         ChecksumType::Composite => "COMPOSITE",
     })
 }
 
-fn number(value: i32) -> S3Result<PartNumber> {
+pub(super) fn number(value: i32) -> S3Result<PartNumber> {
     PartNumber::new(u32::try_from(value).map_err(|_| s3_error!(InvalidArgument))?)
         .map_err(|_| s3_error!(InvalidArgument))
+}
+
+// These responses echo the literal key in XML and have no encoding option.
+pub(super) fn xml_key(key: &str) -> S3Result<()> {
+    if !output::xml_text(key) {
+        return Err(s3_error!(InvalidArgument));
+    }
+
+    Ok(())
 }
 
 fn upload(
@@ -102,14 +111,13 @@ fn md5<T>(request: &S3Request<T>, bytes: &[u8]) -> S3Result<()> {
     Ok(())
 }
 
-pub(super) async fn create(
-    storage: &Storage,
-    request: S3Request<dto::CreateMultipartUploadInput>,
-) -> S3Result<S3Response<dto::CreateMultipartUploadOutput>> {
-    let identity = identity(&request)?;
+pub(super) fn create_request(
+    request: &S3Request<dto::CreateMultipartUploadInput>,
+) -> S3Result<mikrio_core::multipart::CreateRequest> {
+    xml_key(&request.input.key)?;
     let headers = &request.headers;
     input::write_options(headers)?;
-    md5(&request, &[])?;
+    md5(request, &[])?;
 
     if headers.keys().any(|name| {
         if !name.as_str().starts_with("x-amz-checksum-") {
@@ -161,6 +169,16 @@ pub(super) async fn create(
         checksum,
     };
 
+    Ok(operation)
+}
+
+pub(super) async fn create(
+    storage: &Storage,
+    request: S3Request<dto::CreateMultipartUploadInput>,
+) -> S3Result<S3Response<dto::CreateMultipartUploadOutput>> {
+    let identity = identity(&request)?;
+    let operation = create_request(&request)?;
+    let input = &request.input;
     let dispatch = Dispatch::new(&request.extensions);
 
     let created = dispatch

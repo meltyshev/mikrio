@@ -1,0 +1,10 @@
+Inspect space usage and connection counters
+
+Usage: mikrio cache stats [OPTIONS] <DIR>
+
+Arguments:
+  <DIR>  Managed store directory
+
+Options:
+      --json  Emit schema 1 JSON results and diagnostics
+  -h, --help  Print help

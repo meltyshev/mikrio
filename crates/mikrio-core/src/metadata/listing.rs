@@ -10,7 +10,7 @@ use crate::object::{
 };
 use crate::{AccessRequest, EpochMillis, OperationError, OperationFailure};
 
-mod token;
+pub(super) mod token;
 use token::{Cursor, Scope};
 
 // Every form uses the (bucket_id, key) index, including an empty prefix. The
@@ -260,6 +260,7 @@ fn decode(row: &Row<'_>) -> Result<ListedObject, OperationError> {
         size: size.get(),
         etag,
         last_modified,
+        storage_class: Some("STANDARD".to_owned()),
     })
 }
 

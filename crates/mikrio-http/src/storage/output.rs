@@ -8,13 +8,20 @@ use s3s::dto::{
 };
 use s3s::{S3Error, S3Result, s3_error};
 
+pub(super) fn xml_text(value: &str) -> bool {
+    value.chars().all(|character| {
+        matches!(character, '\t' | '\n' | '\r' | '\u{20}'..='\u{d7ff}'
+            | '\u{e000}'..='\u{fffd}' | '\u{10000}'..='\u{10ffff}')
+    })
+}
+
 pub(super) fn timestamp(value: EpochMillis) -> S3Result<Timestamp> {
     time::OffsetDateTime::from_unix_timestamp_nanos(i128::from(value.get()) * 1_000_000)
         .map(Timestamp::from)
         .map_err(|_| s3_error!(InternalError))
 }
 
-fn expires(value: EpochMillis) -> S3Result<String> {
+pub(super) fn expires(value: EpochMillis) -> S3Result<String> {
     let mut bytes = Vec::new();
 
     timestamp(value)?
@@ -109,9 +116,10 @@ pub(super) fn head(selected: StoredObject, checksums: bool) -> S3Result<HeadObje
     Ok(output)
 }
 
-pub(super) fn get(metadata: HeadObjectOutput, body: StreamingBlob) -> GetObjectOutput {
+pub(super) fn get(metadata: HeadObjectOutput, body: Option<StreamingBlob>) -> GetObjectOutput {
     GetObjectOutput {
-        body: Some(body),
+        body,
+        version_id: metadata.version_id,
         content_length: metadata.content_length,
         content_range: metadata.content_range,
         parts_count: metadata.parts_count,

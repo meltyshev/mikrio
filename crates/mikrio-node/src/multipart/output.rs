@@ -98,6 +98,9 @@ impl From<&mikrio::UploadPartCopyOutput> for NativeUploadPartCopyOutput {
 
 #[napi(object, object_from_js = false)]
 pub struct NativeCompleteMultipartUploadOutput {
+    pub version_id: Option<String>,
+    pub delivery_id: Option<String>,
+    pub delivery_state: Option<String>,
     pub etag: String,
     pub checksum_type: String,
     pub checksum_crc32: Option<String>,
@@ -111,6 +114,11 @@ pub struct NativeCompleteMultipartUploadOutput {
 impl From<&mikrio::CompleteMultipartUploadOutput> for NativeCompleteMultipartUploadOutput {
     fn from(output: &mikrio::CompleteMultipartUploadOutput) -> Self {
         Self {
+            version_id: output.version_id().map(str::to_owned),
+            delivery_id: output.delivery_id().map(str::to_owned),
+            delivery_state: output
+                .delivery_state()
+                .map(|state| state.as_str().to_owned()),
             etag: output.etag().to_owned(),
             checksum_type: output.checksum_type().as_str().to_owned(),
             checksum_crc32: output.checksum_crc32().map(str::to_owned),
@@ -157,8 +165,8 @@ pub struct NativeMultipartUpload {
     pub key: String,
     pub upload_id: String,
     pub initiated: i64,
-    pub checksum_algorithm: String,
-    pub checksum_type: String,
+    pub checksum_algorithm: Option<String>,
+    pub checksum_type: Option<String>,
 }
 
 impl From<&mikrio::MultipartUploadSummary> for NativeMultipartUpload {
@@ -167,8 +175,12 @@ impl From<&mikrio::MultipartUploadSummary> for NativeMultipartUpload {
             key: output.key().to_owned(),
             upload_id: output.upload_id().to_owned(),
             initiated: output.initiated().as_unix_millis(),
-            checksum_algorithm: output.checksum_algorithm().as_str().to_owned(),
-            checksum_type: output.checksum_type().as_str().to_owned(),
+            checksum_algorithm: output
+                .checksum_algorithm()
+                .map(|value| value.as_str().to_owned()),
+            checksum_type: output
+                .checksum_type()
+                .map(|value| value.as_str().to_owned()),
         }
     }
 }

@@ -74,7 +74,7 @@ pub(super) fn put(
         representation: Representation::new(RepresentationInput {
             content_type: header(headers, "content-type")?,
             content_encoding: encoding(
-                header(headers, "content-encoding")?.as_deref(),
+                header(headers, "content-encoding")?,
                 request.trailing_headers.is_some(),
             ),
             content_disposition: header(headers, "content-disposition")?,
@@ -297,28 +297,23 @@ pub(super) fn delete(
     ))
 }
 
-fn encoding(value: Option<&str>, decoded: bool) -> Option<String> {
+fn encoding(value: Option<String>, decoded: bool) -> Option<String> {
     let value = value?;
+    let aws_chunked = |coding: &str| coding.trim().eq_ignore_ascii_case("aws-chunked");
 
-    if !decoded {
-        return Some(value.to_owned());
+    if !decoded || !value.split(',').any(aws_chunked) {
+        return Some(value);
     }
 
-    if !value
-        .split(',')
-        .any(|part| part.trim().eq_ignore_ascii_case("aws-chunked"))
-    {
-        return Some(value.to_owned());
-    }
-
+    // Preserve spacing so buffered and streaming PUTs replay the same header.
     let remaining = value
         .split(',')
-        .map(str::trim)
-        .filter(|part| !part.eq_ignore_ascii_case("aws-chunked"))
+        .filter(|coding| !aws_chunked(coding))
         .collect::<Vec<_>>()
         .join(",");
 
-    (!remaining.is_empty()).then_some(remaining)
+    let remaining = remaining.trim();
+    (!remaining.is_empty()).then(|| remaining.to_owned())
 }
 
 pub(super) fn head(input: HeadObjectInput) -> GetObjectInput {

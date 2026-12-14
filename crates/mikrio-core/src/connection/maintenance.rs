@@ -111,6 +111,7 @@ pub(super) enum Command {
 pub(super) async fn schedule(
     context: Weak<Context>,
     path: PathBuf,
+    s3: bool,
     mut terminal: watch::Receiver<Option<Result<(), ConnectionError>>>,
     wake: Arc<Notify>,
 ) {
@@ -201,7 +202,7 @@ pub(super) async fn schedule(
             }
         }
 
-        if tick.is_multiple_of(8) {
+        if !s3 && tick.is_multiple_of(8) {
             let (reply, response) = oneshot::channel();
 
             if queue(
@@ -337,7 +338,7 @@ fn deliver(context: &Context) {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "s3"))]
 pub(super) async fn batch(
     operation: Arc<Operation>,
     path: PathBuf,

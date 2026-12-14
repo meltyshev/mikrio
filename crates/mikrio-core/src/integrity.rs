@@ -103,9 +103,9 @@ impl PayloadVerifier {
         })
     }
 
-    /// Defaulted multipart uploads retain CRC64NVME storage integrity while
-    /// independently verifying a client's declared request checksum in one pass.
-    pub(crate) fn multipart(
+    /// Verify a request checksum alongside the storage digest in one pass.
+    /// A matching algorithm needs only one hasher.
+    pub(crate) fn with_transport(
         declared_length: Option<u64>,
         max_length: u64,
         algorithm: ChecksumAlgorithm,
@@ -173,6 +173,13 @@ impl PayloadVerifier {
     /// Returns any prior update failure, a short length, a mismatched digest
     /// or a terminal checksum using a different algorithm.
     pub fn finish(self, terminal: ExpectedDigests) -> Result<PayloadFacts, IntegrityError> {
+        self.finish_with_transport(terminal).map(|(facts, _)| facts)
+    }
+
+    pub(crate) fn finish_with_transport(
+        self,
+        terminal: ExpectedDigests,
+    ) -> Result<(PayloadFacts, Checksum), IntegrityError> {
         if let Some(error) = self.failure {
             return Err(error);
         }
@@ -190,11 +197,11 @@ impl PayloadVerifier {
             checksum: self.checksum.finish(),
         };
 
-        let transport = self.transport.map(|value| value.finish());
+        let actual = self
+            .transport
+            .map_or(facts.checksum, |value| value.finish());
 
         for expected in [self.expected, terminal] {
-            let actual = transport.unwrap_or(facts.checksum);
-
             if expected
                 .checksum
                 .is_some_and(|checksum| checksum.algorithm() != actual.algorithm())
@@ -211,7 +218,7 @@ impl PayloadVerifier {
             }
         }
 
-        Ok(facts)
+        Ok((facts, actual))
     }
 
     fn next_length(&self, length: usize) -> Result<u64, IntegrityError> {

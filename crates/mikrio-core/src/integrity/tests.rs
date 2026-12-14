@@ -57,7 +57,7 @@ fn multipart_transport_headers_and_trailers_are_verified_without_changing_stored
         ExpectedDigests::parse(None, Some(Checksum::Crc32([0; 4])))?,
         ExpectedDigests::parse(Some("AAAAAAAAAAAAAAAAAAAAAA=="), None)?,
     ] {
-        let mut verifier = PayloadVerifier::multipart(
+        let mut verifier = PayloadVerifier::with_transport(
             Some(3),
             3,
             ChecksumAlgorithm::Crc64Nvme,

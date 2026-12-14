@@ -4,7 +4,7 @@ use napi::bindgen_prelude::{BigInt, PromiseRaw, Utf16String};
 use napi::{Env, Result};
 use napi_derive::napi;
 
-use crate::values::try_to_string;
+use crate::values::{try_to_page_size, try_to_string};
 use crate::{NativeCancellation, NativeStore, dispatch, native_error};
 
 #[napi(object)]
@@ -34,83 +34,59 @@ pub struct NativeListObjectsOutput {
     pub next_continuation_token: Option<String>,
 }
 
-#[napi]
-impl NativeStore {
-    /// Read a detached page with shared semantic and current namespace checks.
-    ///
-    /// # Errors
-    /// Preserves host/semantic input, scope, lifecycle and storage failures.
-    #[napi(catch_unwind)]
-    pub fn list_objects_v2<'env>(
-        &self,
-        env: &'env Env,
-        input: NativeListObjectsInput,
-        cancellation: &NativeCancellation,
-    ) -> Result<PromiseRaw<'env, NativeListObjectsOutput>> {
-        let mut builder = mikrio::ListObjectsV2Input::builder(try_to_string(*env, &input.bucket)?);
+impl NativeListObjectsInput {
+    pub(super) fn try_into_input(self, env: Env) -> Result<mikrio::ListObjectsV2Input> {
+        let mut builder = mikrio::ListObjectsV2Input::builder(try_to_string(env, &self.bucket)?);
 
-        if let Some(value) = input.expected_bucket_owner {
-            builder = builder.expected_bucket_owner(try_to_string(*env, &value)?);
+        if let Some(value) = self.expected_bucket_owner {
+            builder = builder.expected_bucket_owner(try_to_string(env, &value)?);
         }
 
-        if let Some(value) = input.prefix {
-            builder = builder.prefix(try_to_string(*env, &value)?);
+        if let Some(value) = self.prefix {
+            builder = builder.prefix(try_to_string(env, &value)?);
         }
 
-        if let Some(value) = input.delimiter {
-            builder = builder.delimiter(try_to_string(*env, &value)?);
+        if let Some(value) = self.delimiter {
+            builder = builder.delimiter(try_to_string(env, &value)?);
         }
 
-        if let Some(value) = input.start_after {
-            builder = builder.start_after(try_to_string(*env, &value)?);
+        if let Some(value) = self.start_after {
+            builder = builder.start_after(try_to_string(env, &value)?);
         }
 
-        if let Some(value) = input.continuation_token {
-            builder = builder.continuation_token(try_to_string(*env, &value)?);
+        if let Some(value) = self.continuation_token {
+            builder = builder.continuation_token(try_to_string(env, &value)?);
         }
 
-        if let Some(value) = input.max_keys {
-            let value = value
-                .to_string()
-                .parse::<u32>()
-                .map_err(|_| crate::host_error(*env, "InvalidArgument", "invalid page size"))?;
-
-            builder = builder.max_keys(value);
+        if let Some(value) = self.max_keys {
+            builder = builder.max_keys(try_to_page_size(env, value)?);
         }
 
-        let input = builder
-            .build()
-            .map_err(|error| native_error(*env, &error))?;
+        builder.build().map_err(|error| native_error(env, &error))
+    }
+}
 
-        let store = self.store.clone();
-
-        dispatch(
-            env,
-            cancellation,
-            false,
-            async move { store.list_objects_v2(input).await },
-            |_, output| {
-                Ok(NativeListObjectsOutput {
-                    contents: output
-                        .contents()
-                        .iter()
-                        .map(|object| NativeObjectSummary {
-                            key: object.key().to_owned(),
-                            size: object.size().into(),
-                            etag: object.etag().to_owned(),
-                            last_modified: object.last_modified().as_unix_millis(),
-                        })
-                        .collect(),
-                    common_prefixes: output
-                        .common_prefixes()
-                        .iter()
-                        .map(|prefix| prefix.prefix().to_owned())
-                        .collect(),
-                    is_truncated: output.is_truncated(),
-                    next_continuation_token: output.next_continuation_token().map(str::to_owned),
+impl From<&mikrio::ListObjectsV2Output> for NativeListObjectsOutput {
+    fn from(output: &mikrio::ListObjectsV2Output) -> Self {
+        NativeListObjectsOutput {
+            contents: output
+                .contents()
+                .iter()
+                .map(|object| NativeObjectSummary {
+                    key: object.key().to_owned(),
+                    size: object.size().into(),
+                    etag: object.etag().to_owned(),
+                    last_modified: object.last_modified().as_unix_millis(),
                 })
-            },
-        )
+                .collect(),
+            common_prefixes: output
+                .common_prefixes()
+                .iter()
+                .map(|prefix| prefix.prefix().to_owned())
+                .collect(),
+            is_truncated: output.is_truncated(),
+            next_continuation_token: output.next_continuation_token().map(str::to_owned),
+        }
     }
 }
 
@@ -158,12 +134,7 @@ impl NativeStore {
         }
 
         if let Some(value) = input.max_buckets {
-            let value = value
-                .to_string()
-                .parse::<u32>()
-                .map_err(|_| crate::host_error(*env, "InvalidArgument", "invalid page size"))?;
-
-            builder = builder.max_buckets(value);
+            builder = builder.max_buckets(try_to_page_size(*env, value)?);
         }
 
         let input = builder

@@ -98,3 +98,57 @@ export async function invoke<T>(
     call.close();
   }
 }
+
+/** A canceled open still owns the acquired connection until cleanup finishes. */
+export async function openStore<
+  Native extends { close(): Promise<void> },
+  Store,
+>(
+  callOptions: CallOptions | undefined,
+  open: (cancellation: NativeCancellation) => Promise<Native>,
+  construct: (native: Native) => Store,
+): Promise<Store> {
+  const call = new Call(callOptions, false);
+  const { signal, cancellation } = call;
+
+  try {
+    // Recheck after registration so a signal cannot be missed during setup.
+    if (signal?.aborted) {
+      throw canceled(signal);
+    }
+
+    const store = await open(cancellation);
+
+    if (signal?.aborted) {
+      const error = canceled(signal);
+
+      try {
+        await store.close();
+      } catch (closeError: unknown) {
+        throw new AggregateError(
+          [error, storageError(closeError)],
+          "Open cancellation cleanup failed",
+          { cause: closeError },
+        );
+      }
+
+      throw error;
+    }
+
+    return construct(store);
+  } catch (error: unknown) {
+    const translated = storageError(error);
+
+    const wasCanceled =
+      translated instanceof StorageError &&
+      translated.code === "OperationCanceled";
+
+    if (wasCanceled && signal?.aborted) {
+      throw canceled(signal);
+    }
+
+    throw translated;
+  } finally {
+    call.close();
+  }
+}

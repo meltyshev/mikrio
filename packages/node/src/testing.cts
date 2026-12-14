@@ -3,6 +3,7 @@ import { isProxy } from "node:util/types";
 import { markAsUncloneable } from "node:worker_threads";
 import type { Credentials } from "./listener.cjs";
 import { loadNative, type NativeS3Test } from "./native.cjs";
+import { privateSettings } from "./s3-client.cjs";
 import type { MutationOutcome } from "./values.cjs";
 
 /** A parsed scenario rule. Every supplied field must be a JSON value. */
@@ -381,15 +382,6 @@ async function control<T>(run: () => T): Promise<T> {
   } catch (error) {
     throw fixtureError(error);
   }
-}
-
-function privateSettings<T extends object>(settings: T): T {
-  const redacted = () => "[REDACTED]";
-
-  return Object.defineProperties(settings, {
-    [inspect.custom]: { value: redacted },
-    toJSON: { value: redacted },
-  });
 }
 
 let fromNative: (native: NativeS3Test) => S3Test;

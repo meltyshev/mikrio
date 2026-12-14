@@ -1,0 +1,14 @@
+List receipts in acceptance order
+
+Usage: mikrio delivery list [OPTIONS] <DIR>
+
+Arguments:
+  <DIR>  Managed store directory
+
+Options:
+      --json                        Emit schema 1 JSON results and diagnostics
+      --max-results <N>             Page size, 1-1000 (default 100)
+      --continuation-token <TOKEN>  Opaque next-page token from the preceding result
+      --key <KEY>                   Match an exact destination key
+      --state <STATE>               Filter by current state [possible values: pending, uploading, retry-scheduled, uncertain, blocked, conflict, confirmed, discarded]
+  -h, --help                        Print help

@@ -1,0 +1,10 @@
+Remove all replaceable responses
+
+Usage: mikrio cache clear [OPTIONS] <DIR>
+
+Arguments:
+  <DIR>  Managed store directory
+
+Options:
+      --json  Emit schema 1 JSON results and diagnostics
+  -h, --help  Print help

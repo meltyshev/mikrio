@@ -7,7 +7,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyString;
 
 use crate::runtime::wait_close;
-use crate::{Store, context_exit, host_error, native_error, storage_error, values};
+use crate::{context_exit, host_error, native_error, storage_error, values};
 
 /// Detached listener signing credentials; the secret is omitted from repr.
 #[pyclass(frozen, module = "mikrio")]
@@ -77,6 +77,11 @@ pub(crate) struct Server {
 }
 
 impl Server {
+    #[cfg(feature = "s3-fixture")]
+    pub(crate) fn fixture(&self) -> PyResult<mikrio::Server> {
+        Ok(self.owner()?.server.clone())
+    }
+
     fn owner(&self) -> PyResult<&Owner> {
         self.owner.get().map_err(|error| host_error(&error))
     }
@@ -131,15 +136,13 @@ impl Server {
     }
 }
 
-pub(crate) fn listen(
-    store: &Store,
+pub(crate) fn options(
     py: Python<'_>,
     host: Option<&Bound<'_, PyString>>,
     port: Option<&Bound<'_, PyAny>>,
     public_endpoint: Option<&Bound<'_, PyString>>,
     credentials: Option<&Credentials>,
-) -> PyResult<Server> {
-    let owner = store.owner()?;
+) -> PyResult<mikrio::ListenOptions> {
     let mut options = mikrio::ListenOptions::default();
 
     if let Some(host) = host {
@@ -162,15 +165,17 @@ pub(crate) fn listen(
         options = options.credentials(credentials.value.clone());
     }
 
-    let server = owner.call(py, |store| async move { store.listen(options).await })?;
+    Ok(options)
+}
 
-    Ok(Server {
+pub(crate) fn server(server: mikrio::Server, runtime: Arc<HostRuntime>) -> Server {
+    Server {
         owner: ProcessBound::new(Owner {
             server,
-            runtime: Arc::clone(&owner.runtime),
+            runtime,
             close: CloseGate::default(),
         }),
-    })
+    }
 }
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {

@@ -9,6 +9,7 @@ license.workspace = true
 repository.workspace = true
 
 [features]
+s3 = ["mikrio-core/s3"]
 testing = ["dep:serde", "dep:serde_json", "serde_json/raw_value"]
 
 [dependencies]

@@ -1,0 +1,11 @@
+Deliver pending files until shutdown
+
+Usage: mikrio delivery run [OPTIONS] <DIR>
+
+Arguments:
+  <DIR>  Managed store directory
+
+Options:
+      --json            Emit schema 1 JSON results and diagnostics
+      --profile <NAME>  AWS profile for the origin connection
+  -h, --help            Print help

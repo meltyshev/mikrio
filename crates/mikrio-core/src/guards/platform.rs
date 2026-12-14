@@ -71,22 +71,20 @@ pub(super) fn open_guard(directory: &Path, target: GuardTarget) -> io::Result<Fi
         Mode::empty(),
     )?;
 
-    let (directory, name) = match target {
-        GuardTarget::Store => (directory, ".mikrio.lock".to_owned()),
-        GuardTarget::Shard(shard) => (
-            rustix::fs::openat(
-                &directory,
-                "locks",
-                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
-                Mode::empty(),
-            )?,
-            format!("{shard:02x}.lock"),
-        ),
+    let directory = if target == GuardTarget::Store {
+        directory
+    } else {
+        rustix::fs::openat(
+            &directory,
+            "locks",
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+            Mode::empty(),
+        )?
     };
 
     Ok(rustix::fs::openat(
         directory,
-        name,
+        target.lock_name(),
         OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
         Mode::empty(),
     )?
@@ -97,13 +95,13 @@ pub(super) fn open_guard(directory: &Path, target: GuardTarget) -> io::Result<Fi
 pub(super) fn open_guard(directory: &Path, target: GuardTarget) -> io::Result<File> {
     let directory = crate::windows::open_directory(directory)?;
 
-    match target {
-        GuardTarget::Store => crate::windows::open_writable_file(&directory, ".mikrio.lock"),
-        GuardTarget::Shard(shard) => {
-            let directory = crate::windows::open_child(&directory, "locks")?;
-            crate::windows::open_writable_file(&directory, &format!("{shard:02x}.lock"))
-        }
-    }
+    let directory = if target == GuardTarget::Store {
+        directory
+    } else {
+        crate::windows::open_child(&directory, "locks")?
+    };
+
+    crate::windows::open_writable_file(&directory, &target.lock_name())
 }
 
 #[cfg(not(any(unix, windows)))]

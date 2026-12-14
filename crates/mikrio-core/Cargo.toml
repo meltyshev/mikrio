@@ -9,13 +9,21 @@ license.workspace = true
 repository.workspace = true
 
 [features]
+s3 = ["dep:aws-config", "dep:aws-credential-types", "dep:aws-sdk-s3", "dep:aws-smithy-runtime-api", "dep:aws-smithy-types", "dep:bytes", "dep:http-body", "dep:urlencoding"]
 testing = ["rustix/process", "windows-sys/Win32_Security_Authorization"]
 
 [dependencies]
+aws-config = { workspace = true, optional = true }
+aws-credential-types = { workspace = true, optional = true }
+aws-sdk-s3 = { workspace = true, optional = true }
+aws-smithy-runtime-api = { workspace = true, optional = true }
+aws-smithy-types = { workspace = true, optional = true }
 base64-simd.workspace = true
+bytes = { workspace = true, optional = true }
 crc-fast.workspace = true
 getrandom.workspace = true
 hmac.workspace = true
+http-body = { workspace = true, optional = true }
 md-5.workspace = true
 regex.workspace = true
 rusqlite.workspace = true
@@ -25,6 +33,7 @@ sha1.workspace = true
 sha2.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+urlencoding = { workspace = true, optional = true }
 
 [target.'cfg(unix)'.dependencies]
 rustix.workspace = true

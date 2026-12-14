@@ -7,6 +7,29 @@ pub mod response;
 
 pub use crate::read_object::into_head_input;
 
+#[cfg(all(feature = "s3", feature = "http"))]
+pub use mikrio_http::Client as S3Client;
+
+/// Recover the binding for an administrative open on a blocking thread.
+///
+/// # Errors
+/// Requires a recognized S3 store.
+#[cfg(feature = "s3")]
+pub fn s3_options(directory: &std::path::Path) -> Result<crate::S3OpenOptions, StorageError> {
+    mikrio_core::s3::Options::existing(directory)
+        .map(crate::S3OpenOptions)
+        .map_err(|error| StorageError::from_core(error.into()))
+}
+
+/// Create an isolated signing identity and protocol service for one SDK client.
+///
+/// # Errors
+/// Returns an error if the identity or protocol configuration cannot be created.
+#[cfg(all(feature = "s3", feature = "http"))]
+pub fn s3_client(store: &crate::S3Store) -> std::io::Result<S3Client> {
+    S3Client::new(store.connection.clone())
+}
+
 /// Cancel further batch dispatch while waiting for authoritative item settlement.
 ///
 /// # Errors
@@ -39,6 +62,70 @@ pub fn split_get(output: crate::GetObjectOutput) -> (crate::HeadObjectOutput, cr
         },
         output.body,
     )
+}
+
+/// Split S3 GET facts from the same uniquely owned body used for local reads.
+#[cfg(feature = "s3")]
+#[must_use]
+pub fn split_s3_get(
+    output: crate::S3GetObjectOutput,
+) -> (crate::S3HeadObjectOutput, crate::ObjectBody) {
+    (output.details, output.body)
+}
+
+/// Open one guarded delivery cursor with the length of the same selection.
+///
+/// # Errors
+/// Reports missing, released or damaged local bodies.
+#[cfg(feature = "s3")]
+pub async fn delivery_body(
+    store: &crate::S3Store,
+    input: crate::GetDeliveryBodyInput,
+) -> Result<(crate::ObjectBody, u64), StorageError> {
+    let (body, length) = store
+        .connection
+        .get_delivery_body(input.delivery_id().to_owned())
+        .await
+        .map_err(StorageError::from_s3)?;
+
+    Ok((crate::ObjectBody { body }, length))
+}
+
+/// Open against an owned loopback listener for SDK qualification.
+///
+/// # Errors
+/// Requires a loopback listener and the ordinary S3 binding and limits.
+#[cfg(all(feature = "s3", feature = "testing"))]
+pub async fn open_s3_fixture(
+    options: crate::S3OpenOptions,
+    server: &crate::Server,
+) -> Result<crate::S3Store, StorageError> {
+    let port = server
+        .endpoint()
+        .strip_prefix("http://127.0.0.1:")
+        .and_then(|value| value.parse::<u16>().ok())
+        .filter(|value| *value != 0)
+        .ok_or_else(|| {
+            response::error(
+                crate::ErrorCode::InvalidArgument,
+                None,
+                std::io::Error::other("expected loopback listener"),
+            )
+        })?;
+
+    let mut store = crate::S3Store::open(options).await?;
+    let credentials = server.credentials();
+
+    store
+        .connection
+        .use_fixture(
+            port,
+            credentials.access_key_id(),
+            credentials.secret_access_key(),
+        )
+        .map_err(StorageError::from_core)?;
+
+    Ok(store)
 }
 
 /// Open the ordinary facade and detach its bounded host observation capability.

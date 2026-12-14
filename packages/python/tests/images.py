@@ -61,7 +61,7 @@ def sqlite_address(image: ctypes.CDLL) -> int:
             continue
 
         for index in range(image_size // 8):
-            name_offset = struct.unpack("<Q", read(names_offset + 8 * index, 8))[0]
+            name_offset = int.from_bytes(read(names_offset + 8 * index, 8), "little")
 
             if not name_offset:
                 break
@@ -70,7 +70,9 @@ def sqlite_address(image: ctypes.CDLL) -> int:
                 continue
 
             if read(name_offset + 2, len(name) + 1) == name + b"\0":
-                address = struct.unpack("<Q", read(addresses_offset + 8 * index, 8))[0]
+                address = int.from_bytes(
+                    read(addresses_offset + 8 * index, 8), "little"
+                )
                 assert address != 0
                 return address
 

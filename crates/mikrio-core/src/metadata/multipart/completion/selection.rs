@@ -4,7 +4,7 @@ use rusqlite::{Transaction, params};
 use sha2::Digest as _;
 
 use super::super::{parts, upload};
-use crate::integrity::{ChecksumType, MultipartLayout, PartLayout};
+use crate::integrity::{MultipartLayout, PartLayout};
 use crate::metadata::{MetadataError, decode_error};
 use crate::multipart::{CompleteRequest, CompletionSelection, InputPart};
 use crate::object::{Authority, ObjectTags, Representation, RepresentationInput, UserMetadata};
@@ -21,19 +21,7 @@ pub(super) fn select(
         return Err(OperationError::new(OperationFailure::OperationAborted));
     }
 
-    if request
-        .checksum_type
-        .is_some_and(|mode| mode != upload.checksum.checksum_type())
-    {
-        return Err(crate::integrity::IntegrityError::AlgorithmMismatch.into());
-    }
-
-    if request.checksum.is_some_and(|checksum| {
-        checksum.digest().algorithm() != upload.checksum.algorithm()
-            || checksum.checksum_type() != upload.checksum.checksum_type()
-    }) {
-        return Err(crate::integrity::IntegrityError::AlgorithmMismatch.into());
-    }
+    request.validate_checksum(upload.checksum)?;
 
     let mut selected = Vec::with_capacity(request.parts.parts().len());
     let mut layout = Vec::with_capacity(request.parts.parts().len());
@@ -64,12 +52,7 @@ pub(super) fn select(
 
         for requested in run {
             let index = selected.len();
-
-            if upload.checksum.checksum_type() == ChecksumType::Composite
-                && usize::try_from(requested.part_number.get()).ok() != Some(index + 1)
-            {
-                return Err(OperationError::new(OperationFailure::InvalidPartOrder));
-            }
+            requested.validate_position(index, upload.checksum)?;
 
             let row = rows
                 .next()?
@@ -82,29 +65,8 @@ pub(super) fn select(
             }
 
             let current = parts::decode_part(row, upload.checksum.algorithm())?;
-
-            if requested.etag != current.listed.etag {
-                return Err(OperationError::new(OperationFailure::InvalidPart));
-            }
-
-            if requested
-                .checksum
-                .is_some_and(|checksum| checksum != current.listed.checksum)
-            {
-                return Err(OperationError::new(OperationFailure::InvalidPart));
-            }
-
-            if upload.checksum.checksum_type() == ChecksumType::Composite
-                && requested.checksum.is_none()
-            {
-                return Err(OperationError::new(OperationFailure::InvalidPart));
-            }
-
-            if index + 1 < request.parts.parts().len()
-                && current.listed.size.get() < 5 * 1024 * 1024
-            {
-                return Err(OperationError::new(OperationFailure::EntityTooSmall));
-            }
+            let is_last = index + 1 == request.parts.parts().len();
+            requested.validate(&current.listed, upload.checksum, is_last)?;
 
             layout.push(PartLayout {
                 part_number: requested.part_number.get(),

@@ -1,3 +1,4 @@
+import type { DeliveryState } from "./s3.cjs";
 import type { Tag, ChecksumAlgorithm, ChecksumType } from "./values.cjs";
 import type {
   ObjectRef,
@@ -156,6 +157,9 @@ export interface NativeUploadPartCopyOutput {
 }
 
 export interface NativeCompleteMultipartUploadOutput {
+  versionId?: string | undefined;
+  deliveryId?: string | undefined;
+  deliveryState?: DeliveryState | undefined;
   etag: string;
   checksumType: ChecksumType;
   checksumCrc32?: string | undefined;
@@ -181,8 +185,8 @@ export interface NativeMultipartUpload {
   key: string;
   uploadId: string;
   initiated: number;
-  checksumAlgorithm: ChecksumAlgorithm;
-  checksumType: ChecksumType;
+  checksumAlgorithm?: ChecksumAlgorithm | undefined;
+  checksumType?: ChecksumType | undefined;
 }
 
 export interface NativeListPartsOutput {

@@ -14,6 +14,10 @@ Multiple processes on the same host can open the same store.
 - Persistent storage with transactional metadata, guarded readers, and automatic
   reclamation of retired data.
 
+For an existing AWS S3 bucket, use `S3Store` to [cache reads][s3-cache], pin
+files for offline use, and [queue uploads][offline-upload] for delivery when you
+reconnect.
+
 Use a dedicated directory on a local filesystem. Network filesystems,
 cloud-synchronized directories, and access from multiple hosts are unsupported.
 See [compatibility][compatibility] for the supported S3 subset and
@@ -106,9 +110,10 @@ a scoped policy, and issue a persistent access key as described in the
 - [Attachment example](examples/node/attachments/README.md)
 - [Contributing][contributing] and [security reporting](SECURITY.md)
 
-Build the Rust API documentation with `cargo doc -p mikrio --no-deps`. Python
-ships type stubs and `py.typed`; Node.js ships TypeScript declarations. The C
-interface is declared in [`mikrio.h`](crates/mikrio-ffi/include/mikrio.h).
+Build the Rust API documentation with `cargo doc -p mikrio --no-deps`. Add
+`--features s3` to include `S3Store`. Python ships type stubs and `py.typed`;
+Node.js ships TypeScript declarations. The C interface is declared in
+[`mikrio.h`](crates/mikrio-ffi/include/mikrio.h).
 
 Language APIs may evolve before 1.0. The C ABI and on-disk format have
 independent versioning. See [the compatibility policy][versioning].
@@ -123,6 +128,8 @@ Maintained dependencies and their upstream origins are described in
 [boto3]: https://meltyshev.github.io/mikrio/guides/boto3/
 [python]: https://meltyshev.github.io/mikrio/guides/python/
 [node]: https://meltyshev.github.io/mikrio/guides/node/
+[s3-cache]: https://meltyshev.github.io/mikrio/guides/s3-cache/
+[offline-upload]: https://meltyshev.github.io/mikrio/guides/offline-upload/
 [api]: https://meltyshev.github.io/mikrio/api/
 [compatibility]: https://meltyshev.github.io/mikrio/compatibility/
 [testing]: https://meltyshev.github.io/mikrio/guides/testing/

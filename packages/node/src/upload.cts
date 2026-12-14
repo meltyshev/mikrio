@@ -35,7 +35,7 @@ interface TransferState {
 }
 
 export async function put(
-  native: NativeStore,
+  native: Pick<NativeStore, "putObject">,
   input: NativePutInput,
   source: Uint8Array | AsyncIterable<Uint8Array>,
   options: CallOptions | undefined,
@@ -335,6 +335,12 @@ async function pump(
     // release explicitly instead of waiting for the wrapper's eventual GC.
     releaseProducer(upload, state);
   }
+}
+
+export function byteLength(
+  source: Uint8Array | AsyncIterable<Uint8Array>,
+): bigint | undefined {
+  return isUint8Array(source) ? BigInt(byteView(source).byteLength) : undefined;
 }
 
 function byteView(source: Uint8Array): Uint8Array {

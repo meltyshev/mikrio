@@ -4,8 +4,8 @@ use napi::bindgen_prelude::{PromiseRaw, Utf16String};
 use napi::{Env, Result};
 use napi_derive::napi;
 
-use crate::values::try_to_string;
-use crate::{NativeCancellation, NativeStore, dispatch, host_error, native_error, with_outcome};
+use crate::values::{try_to_page_size, try_to_string};
+use crate::{NativeCancellation, NativeStore, dispatch, native_error, with_outcome};
 
 #[napi(object, object_from_js = false)]
 pub struct NativeOwnerInfo {
@@ -531,12 +531,7 @@ impl NativeStore {
         let mut builder = mikrio::ListPrincipalsInput::builder();
 
         if let Some(size) = input.max_results {
-            let size = size
-                .to_string()
-                .parse::<u32>()
-                .map_err(|_| host_error(*env, "InvalidArgument", "invalid page size"))?;
-
-            builder = builder.max_results(size);
+            builder = builder.max_results(try_to_page_size(*env, size)?);
         }
 
         if let Some(token) = input.continuation_token {
@@ -573,12 +568,7 @@ impl NativeStore {
             mikrio::ListAccessKeysInput::builder(try_to_string(*env, &input.principal_id)?);
 
         if let Some(size) = input.max_results {
-            let size = size
-                .to_string()
-                .parse::<u32>()
-                .map_err(|_| host_error(*env, "InvalidArgument", "invalid page size"))?;
-
-            builder = builder.max_results(size);
+            builder = builder.max_results(try_to_page_size(*env, size)?);
         }
 
         if let Some(token) = input.continuation_token {

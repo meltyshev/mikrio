@@ -27,10 +27,10 @@ impl ChecksumMode {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct ReadInput {
+pub(crate) struct ReadInput {
     object: ObjectRef,
     expected_bucket_owner: Option<String>,
-    checksum_mode: Option<ChecksumMode>,
+    pub(crate) checksum_mode: Option<ChecksumMode>,
     conditions: ReadConditions,
     range: Option<ByteRange>,
     part_number: Option<mikrio_core::multipart::PartNumber>,
@@ -91,7 +91,7 @@ impl ReadInputBuilder {
 /// Owned values for reading object bytes and metadata without HTTP encoding.
 /// Construction performs no I/O and acquires no body or read protection.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GetObjectInput(ReadInput);
+pub struct GetObjectInput(pub(crate) ReadInput);
 
 impl GetObjectInput {
     /// Start a builder with the required literal bucket/key pair.
@@ -323,7 +323,7 @@ impl GetObjectInputBuilder {
 
 /// Owned values for inspecting object metadata without acquiring a response body.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HeadObjectInput(ReadInput);
+pub struct HeadObjectInput(pub(crate) ReadInput);
 
 /// Reuse the validated GET selection for a metadata-only request.
 #[must_use]
@@ -560,7 +560,7 @@ impl HeadObjectInputBuilder {
 }
 
 impl ReadInput {
-    fn into_core(self) -> mikrio_core::object::ReadRequest {
+    pub(crate) fn into_core(self) -> mikrio_core::object::ReadRequest {
         let (bucket, key) = self.object.into_core();
 
         mikrio_core::object::ReadRequest {

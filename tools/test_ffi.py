@@ -66,6 +66,7 @@ def main() -> None:
             "ownership",
             "prefix",
             "inputs",
+            "s3",
             "owner_options",
             "multipart",
             "extended",
@@ -133,7 +134,7 @@ def main() -> None:
         run([programs["prefix"], os.path.relpath(store, installed)], installed, env)
         run([programs["ownership"], str(store), owner], installed, env)
 
-        for name in ("inputs", "owner_options", "multipart"):
+        for name in ("inputs", "owner_options", "multipart", "s3"):
             store = directory / (name + "-store")
             run([programs[name], os.path.relpath(store, installed)], installed, env)
 

@@ -107,6 +107,63 @@ fn unrelated_and_unproven_partial_directories_are_preserved() -> TestResult {
     Ok(())
 }
 
+#[cfg(feature = "s3")]
+#[test]
+fn interrupted_s3_creation_preserves_the_original_binding_and_resolved_limits() -> TestResult {
+    let directory = TestDirectory::new()?;
+    let path = directory.path().join("store");
+
+    let binding = crate::s3::Binding {
+        write_mode: crate::s3::WriteMode::WriteThrough,
+        partition: "aws".into(),
+        region: "eu-west-1".into(),
+        authority: "s3.eu-west-1.amazonaws.com".into(),
+        bucket: "field-photos".into(),
+        expected_bucket_owner: "012345678901".into(),
+        capacity_bytes: Some(4096),
+        min_free_bytes: Some(20),
+    };
+
+    let mut marker = IdentityMarker::initializing(StoreId::from_bytes([25; 16]));
+    marker.binding = Some(binding.clone());
+    partial(&path, &marker)?;
+
+    let open = |request| {
+        let target = Target::S3 {
+            binding: std::sync::Arc::new(request),
+            offline: false,
+        };
+        OpenedStore::open_target(&path, Some("eu-west-1"), OpenMode::ExistingOnly, &target)
+    };
+
+    let mut changed = binding.clone();
+    changed.min_free_bytes = Some(0);
+    let mut foreign = binding.destination();
+    foreign.bucket = "other-photos".into();
+
+    for request in [changed, foreign] {
+        let error = open(request).err().ok_or("adopted a partial S3 store")?;
+        assert_eq!(error.failure(), OpenFailure::StoreMismatch);
+        assert_eq!(read_marker(&path.join("store.json"))?, marker);
+        assert!(!path.join("metadata.sqlite3").exists());
+    }
+
+    let store = open(binding.destination())?;
+    let record = store.record().clone();
+    assert_eq!(record.store_id, marker.store_id());
+    assert_eq!(record.binding.as_ref(), Some(&binding));
+    close(store)?;
+
+    // The bootstrap committed but publication of the ready marker did not.
+    fs::write(path.join("store.json"), marker.encode()?)?;
+    let recovered = open(binding.destination())?;
+    assert_eq!(recovered.record(), &record);
+    assert_eq!(read_marker(&path.join("store.json"))?, marker.ready());
+    close(recovered)?;
+    directory.finish()?;
+    Ok(())
+}
+
 #[test]
 fn recognized_initialization_recovers_without_changing_committed_configuration() -> TestResult {
     let directory = TestDirectory::new()?;

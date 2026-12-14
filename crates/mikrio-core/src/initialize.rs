@@ -6,7 +6,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::metadata::migration::{REGISTRY, Registry};
+use crate::metadata::migration::{LOCAL_REGISTRY, Registry};
 use crate::{
     BootstrapValues, DurableDirectory, EpochMillis, Guard, GuardManager, GuardMode, GuardTarget,
     IdentityMarker, MarkerError, MarkerState, MetadataDatabase, MetadataError, MetadataOpen,
@@ -31,6 +31,10 @@ pub enum OpenFailure {
     StoreBusy,
     /// Explicit region differs from the committed store value.
     RegionMismatch,
+    /// The destination differs from the persisted binding.
+    StoreMismatch,
+    /// The requested budget is below already charged bytes.
+    CapacityExceeded,
     /// Native filesystem, entropy or SQLite work failed.
     IoError,
 }
@@ -100,6 +104,8 @@ impl fmt::Display for OpenError {
             OpenFailure::UnsupportedStoreVersion => "unsupported store format",
             OpenFailure::StoreBusy => "store-use guard is busy",
             OpenFailure::RegionMismatch => "explicit region differs from the store region",
+            OpenFailure::StoreMismatch => "store destination does not match",
+            OpenFailure::CapacityExceeded => "store capacity exceeded",
             OpenFailure::IoError => "native store open failed",
         })
     }
@@ -152,11 +158,76 @@ impl From<MarkerError> for OpenError {
     fn from(error: MarkerError) -> Self {
         let failure = match &error {
             MarkerError::UnsupportedVersion => OpenFailure::UnsupportedStoreVersion,
+            MarkerError::WrongKind => OpenFailure::InvalidStoreDirectory,
             MarkerError::Invalid => OpenFailure::StoreCorrupt,
             MarkerError::Io(_) => OpenFailure::IoError,
         };
 
         Self::caused(failure, error)
+    }
+}
+
+#[derive(Clone)]
+pub(crate) enum Target {
+    Local(&'static Registry),
+    #[cfg(feature = "s3")]
+    S3 {
+        binding: std::sync::Arc<crate::s3::Binding>,
+        offline: bool,
+    },
+}
+
+impl Target {
+    pub(crate) fn registry(&self) -> &'static Registry {
+        match self {
+            Self::Local(registry) => registry,
+            #[cfg(feature = "s3")]
+            Self::S3 { .. } => &crate::metadata::migration::S3_REGISTRY,
+        }
+    }
+
+    #[cfg(feature = "s3")]
+    fn check_marker(&self, marker: &IdentityMarker) -> Result<(), OpenError> {
+        match (self, &marker.binding) {
+            (
+                Self::S3 {
+                    binding: request, ..
+                },
+                Some(stored),
+            ) => {
+                request.check_destination(stored)?;
+
+                if marker.state() == MarkerState::Initializing && request.changes_limits(stored) {
+                    return Err(OpenError::new(OpenFailure::StoreMismatch));
+                }
+            }
+            (Self::Local(_), None) => {}
+            _ => return Err(OpenError::new(OpenFailure::InvalidStoreDirectory)),
+        }
+
+        Ok(())
+    }
+
+    #[cfg(feature = "s3")]
+    pub(crate) fn check_store(&self, record: &StoreRecord) -> Result<(), OpenError> {
+        match (self, &record.binding) {
+            (
+                Self::S3 {
+                    binding: request, ..
+                },
+                Some(stored),
+            ) => {
+                request.check_destination(stored)?;
+
+                if request.changes_limits(stored) {
+                    return Err(OpenError::new(OpenFailure::StoreBusy));
+                }
+            }
+            (Self::Local(_), None) => {}
+            _ => return Err(OpenError::new(OpenFailure::InvalidStoreDirectory)),
+        }
+
+        Ok(())
     }
 }
 
@@ -182,7 +253,7 @@ impl OpenedStore {
     /// Preserves unrelated/corrupt/incomplete data, refuses unsupported formats
     /// and conflicting regions, and returns native failures with their cause.
     pub fn open(directory: &Path, region: Option<&str>) -> Result<Self, OpenError> {
-        Self::open_registered(directory, region, &REGISTRY)
+        Self::open_registered(directory, region, &LOCAL_REGISTRY)
     }
 
     /// Open under an explicit creation policy using the ordinary recovery protocol.
@@ -195,7 +266,7 @@ impl OpenedStore {
         region: Option<&str>,
         mode: OpenMode,
     ) -> Result<Self, OpenError> {
-        Self::open_registered_with_mode(directory, region, &REGISTRY, mode)
+        Self::open_target(directory, region, mode, &Target::Local(&LOCAL_REGISTRY))
     }
 
     fn open_registered(
@@ -203,14 +274,19 @@ impl OpenedStore {
         region: Option<&str>,
         registry: &'static Registry,
     ) -> Result<Self, OpenError> {
-        Self::open_registered_with_mode(directory, region, registry, OpenMode::CreateIfMissing)
+        Self::open_target(
+            directory,
+            region,
+            OpenMode::CreateIfMissing,
+            &Target::Local(registry),
+        )
     }
 
-    fn open_registered_with_mode(
+    pub(crate) fn open_target(
         directory: &Path,
         region: Option<&str>,
-        registry: &'static Registry,
         mode: OpenMode,
+        target: &Target,
     ) -> Result<Self, OpenError> {
         let directory = Self::prepare_with_mode(directory, region, mode)?;
         let root = DurableDirectory::open(&directory)?;
@@ -222,7 +298,7 @@ impl OpenedStore {
 
         let manager = GuardManager::open(&directory)?;
 
-        Self::open_prepared(directory, region, &root, &initial, &manager, registry)
+        Self::open_prepared(directory, region, &root, &initial, &manager, target)
     }
 
     /// Validate the portable path and optional region without filesystem access.
@@ -291,8 +367,13 @@ impl OpenedStore {
         root: &DurableDirectory,
         initial: &Layout,
         manager: &GuardManager,
-        registry: &'static Registry,
+        target: &Target,
     ) -> Result<Self, OpenError> {
+        #[cfg(feature = "s3")]
+        if let Layout::Recognized(marker) = initial {
+            target.check_marker(marker)?;
+        }
+
         if matches!(initial, Layout::GuardOnly) {
             // Do not race the guard creator for exclusive use before its initial
             // marker exists. It alone retains positive creation provenance.
@@ -301,7 +382,7 @@ impl OpenedStore {
 
         if matches!(initial, Layout::Recognized(marker) if marker.state() == MarkerState::Ready) {
             let guard = acquire(manager, GuardMode::Shared)?;
-            return open_or_upgrade(directory, region, guard, manager, registry);
+            return open_or_upgrade(directory, region, guard, manager, target);
         }
 
         let created_guard = if matches!(initial, Layout::Empty) {
@@ -344,10 +425,23 @@ impl OpenedStore {
                     .map_err(|error| OpenError::caused(OpenFailure::IoError, error))?;
 
                 let marker = IdentityMarker::initializing(store_id);
+
+                #[cfg(feature = "s3")]
+                let marker = match target {
+                    Target::S3 { binding, .. } => IdentityMarker {
+                        binding: Some(binding.resolve(&directory)?),
+                        ..marker
+                    },
+                    Target::Local(_) => marker,
+                };
+
                 publish_marker(&directory, root, &marker, MarkerPublication::Initial)?;
                 marker
             }
             Layout::Recognized(marker) => {
+                #[cfg(feature = "s3")]
+                target.check_marker(&marker)?;
+
                 validate_temporary_markers(&directory, &marker)?;
                 marker
             }
@@ -358,14 +452,14 @@ impl OpenedStore {
         };
 
         if marker.state() == MarkerState::Initializing {
-            initialize(&directory, root, &marker, region, registry)?;
+            initialize(&directory, root, &marker, region, target.registry())?;
         }
 
         // No in-place upgrade/downgrade. The next owner can change state during
         // this gap, so the shared path repeats marker/database/layout validation.
         drop(guard);
         let guard = acquire(manager, GuardMode::Shared)?;
-        open_or_upgrade(directory, region, guard, manager, registry)
+        open_or_upgrade(directory, region, guard, manager, target)
     }
 
     pub(crate) fn recheck(&self, region: Option<&str>) -> Result<(), OpenError> {
@@ -524,10 +618,12 @@ fn validate_temporary_markers(directory: &Path, marker: &IdentityMarker) -> Resu
     for entry in fs::read_dir(directory)? {
         let entry = entry?;
 
-        if entry.file_name().to_str().is_some_and(temporary_name)
-            && read_marker(&entry.path())?.store_id() != marker.store_id()
-        {
-            return Err(OpenError::new(OpenFailure::StoreCorrupt));
+        if entry.file_name().to_str().is_some_and(temporary_name) {
+            let temporary = read_marker(&entry.path())?;
+
+            if temporary.ready() != marker.ready() {
+                return Err(OpenError::new(OpenFailure::StoreCorrupt));
+            }
         }
     }
 
@@ -540,7 +636,7 @@ fn temporary_name(name: &str) -> bool {
         .is_some_and(|identity| StoreId::parse(identity).is_ok())
 }
 
-fn read_marker(path: &Path) -> Result<IdentityMarker, OpenError> {
+pub(crate) fn read_marker(path: &Path) -> Result<IdentityMarker, OpenError> {
     validate_file(path)?;
     Ok(IdentityMarker::read(File::open(path)?)?)
 }
@@ -570,7 +666,7 @@ fn initialize(
     region: Option<&str>,
     registry: &'static Registry,
 ) -> Result<(), OpenError> {
-    validate_partial(directory)?;
+    validate_partial(directory, registry.is_s3)?;
     let path = directory.join("metadata.sqlite3");
 
     if !path.try_exists()? {
@@ -604,6 +700,11 @@ fn initialize(
 
     prepare_layout(directory)?;
 
+    #[cfg(feature = "s3")]
+    if registry.is_s3 {
+        prepare_delivery_guard(directory)?;
+    }
+
     if needs_bootstrap {
         let milliseconds = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -616,10 +717,11 @@ fn initialize(
         let created_at = EpochMillis::new(milliseconds)
             .map_err(|error| OpenError::caused(OpenFailure::IoError, error))?;
 
-        let values = BootstrapValues::generate(
-            marker.store_id(),
+        let values = BootstrapValues::for_registry(
+            marker,
             region.unwrap_or("us-east-1").to_owned(),
             created_at,
+            registry,
         )?;
 
         database.initialize(&values)?;
@@ -646,24 +748,55 @@ fn open_or_upgrade(
     region: Option<&str>,
     guard: Guard,
     manager: &GuardManager,
-    registry: &'static Registry,
+    target: &Target,
 ) -> Result<OpenedStore, OpenError> {
-    let store = open_ready(directory.clone(), region, guard, registry)?;
+    let store = open_ready(directory.clone(), region, guard, target)?;
 
-    if store.record.format_version == registry.current().version {
+    let upgrade = store.record.format_version != target.registry().current().version;
+    let (resize, recover) = match target {
+        Target::Local(_) => (false, false),
+        #[cfg(feature = "s3")]
+        Target::S3 {
+            binding: request,
+            offline,
+        } => {
+            let resize = store
+                .record
+                .binding
+                .as_ref()
+                .is_some_and(|stored| request.changes_limits(stored));
+
+            if resize && *offline {
+                return Err(OpenError::new(OpenFailure::InvalidArgument));
+            }
+
+            (resize, !upgrade && store.database.has_mutations()?)
+        }
+    };
+
+    if !upgrade && !resize && !recover {
         return Ok(store);
     }
 
     let identity = store.record.clone();
     // Never upgrade a shared lock in place. Another opener may win the gap;
-    // re-read identity, version and schema after obtaining exclusive ownership.
+    // re-read identity, version and schema after reacquiring the guard.
     store.close().map_err(|(_, error)| OpenError::from(error))?;
 
     #[cfg(test)]
     fault::hit("upgrade.shared_close.after")?;
 
-    let guard = acquire(manager, GuardMode::Exclusive)?;
-    let mut store = open_ready(directory.clone(), region, guard, registry)?;
+    let (guard, exclusive) = match acquire(manager, GuardMode::Exclusive) {
+        Ok(guard) => (guard, true),
+        // A live writer must keep its intent. Other handles can still read
+        // the origin or mutate unrelated keys.
+        Err(error) if !upgrade && !resize && error.failure() == OpenFailure::StoreBusy => {
+            (acquire(manager, GuardMode::Shared)?, false)
+        }
+        Err(error) => return Err(error),
+    };
+
+    let mut store = open_ready(directory.clone(), region, guard, target)?;
 
     if store.record.store_id != identity.store_id
         || store.record.region != identity.region
@@ -672,17 +805,44 @@ fn open_or_upgrade(
         return Err(OpenError::new(OpenFailure::StoreCorrupt));
     }
 
+    #[cfg(feature = "s3")]
+    if store.record.binding != identity.binding {
+        return Err(OpenError::new(OpenFailure::StoreBusy));
+    }
+
+    if !exclusive {
+        return Ok(store);
+    }
+
     store.database.upgrade(&directory)?;
+
+    #[cfg(feature = "s3")]
+    if target.registry().is_s3 && store.database.has_mutations()? {
+        store
+            .database
+            .recover_mutations()
+            .map_err(|error| OpenError::caused(OpenFailure::IoError, error))?;
+    }
+
+    #[cfg(feature = "s3")]
+    if resize
+        && let Target::S3 {
+            binding: request, ..
+        } = target
+    {
+        store.database.resize_cache(request)?;
+    }
+
     store.close().map_err(|(_, error)| OpenError::from(error))?;
     let guard = acquire(manager, GuardMode::Shared)?;
-    open_ready(directory, region, guard, registry)
+    open_ready(directory, region, guard, target)
 }
 
 fn open_ready(
     directory: PathBuf,
     region: Option<&str>,
     guard: Guard,
-    registry: &'static Registry,
+    target: &Target,
 ) -> Result<OpenedStore, OpenError> {
     let Layout::Recognized(marker) = inspect(&directory)? else {
         return Err(OpenError::new(OpenFailure::StoreCorrupt));
@@ -692,6 +852,9 @@ fn open_ready(
         return Err(OpenError::new(OpenFailure::StoreBusy));
     }
 
+    #[cfg(feature = "s3")]
+    target.check_marker(&marker)?;
+
     validate_temporary_markers(&directory, &marker)?;
     validate_layout(&directory)?;
     validate_file(&directory.join("metadata.sqlite3"))?;
@@ -699,11 +862,17 @@ fn open_ready(
     let database = MetadataDatabase::open_registered(
         &directory.join("metadata.sqlite3"),
         MetadataOpen::Existing,
-        registry,
+        target.registry(),
     )?;
 
     let record = database.read_store()?;
     validate_record(&record, &marker, region)?;
+
+    #[cfg(feature = "s3")]
+    if record.binding.is_some() {
+        validate_file(&directory.join("locks/delivery.lock"))?;
+    }
+
     database.enable_close_checkpoint()?;
 
     Ok(OpenedStore {
@@ -719,6 +888,14 @@ fn validate_record(
     marker: &IdentityMarker,
     region: Option<&str>,
 ) -> Result<(), OpenError> {
+    #[cfg(feature = "s3")]
+    if record.binding.as_ref().map(crate::s3::Binding::destination)
+        != marker.binding.as_ref().map(crate::s3::Binding::destination)
+        || (marker.state() == MarkerState::Initializing && record.binding != marker.binding)
+    {
+        return Err(OpenError::new(OpenFailure::StoreCorrupt));
+    }
+
     if record.store_id != marker.store_id() {
         return Err(OpenError::new(OpenFailure::StoreCorrupt));
     }
@@ -844,7 +1021,7 @@ fn create_root(path: &Path) -> Result<(), OpenError> {
 
 // Recovery may repeat only the expected empty initialization artifacts. Inspect
 // every existing child before creating any missing directory/guard/database.
-fn validate_partial(directory: &Path) -> Result<(), OpenError> {
+fn validate_partial(directory: &Path, is_s3: bool) -> Result<(), OpenError> {
     for name in ["objects", "staging", "locks"] {
         let parent = directory.join(name);
 
@@ -862,6 +1039,11 @@ fn validate_partial(directory: &Path) -> Result<(), OpenError> {
             let Some(filename) = filename.to_str() else {
                 return Err(OpenError::new(OpenFailure::StoreCorrupt));
             };
+
+            if is_s3 && name == "locks" && filename == "delivery.lock" {
+                validate_file(&entry.path())?;
+                continue;
+            }
 
             let shard = if name == "locks" {
                 filename.strip_suffix(".lock")
@@ -993,6 +1175,28 @@ fn prepare_layout(directory: &Path) -> Result<(), OpenError> {
     fault::hit("bootstrap.layout.locks_sync.after")?;
 
     DurableDirectory::open(directory)?.sync()?;
+    Ok(())
+}
+
+#[cfg(feature = "s3")]
+fn prepare_delivery_guard(directory: &Path) -> Result<(), OpenError> {
+    let locks = DurableDirectory::open(&directory.join("locks"))?;
+
+    let file = match locks.create_file("delivery.lock") {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            validate_file(&directory.join("locks/delivery.lock"))?;
+            locks.open_file("delivery.lock")?
+        }
+        Err(error) => return Err(error.into()),
+    };
+
+    if file.metadata()?.len() != 0 {
+        return Err(OpenError::new(OpenFailure::StoreCorrupt));
+    }
+
+    crate::sync_file(&file)?;
+    locks.sync()?;
     Ok(())
 }
 

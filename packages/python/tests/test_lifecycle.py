@@ -289,6 +289,9 @@ sys.addaudithook(audit)
 import mikrio  # noqa: E402 - audit module initialization itself.
 
 assert os.listdir(".") == []
+assert "boto3" not in sys.modules
+assert "botocore" not in sys.modules
+
 assert set(mikrio.__all__) == {
     "BinaryReader",
     "CreateBucketOutput",
@@ -301,6 +304,17 @@ assert set(mikrio.__all__) == {
     "ObjectBody",
     "PutObjectOutput",
     "StorageError",
+    "CacheRemoval",
+    "CacheStats",
+    "Delivery",
+    "DeliverySummary",
+    "DeliveryWorker",
+    "ListDeliveriesOutput",
+    "S3DeleteObjectOutput",
+    "S3GetObjectOutput",
+    "S3HeadObjectOutput",
+    "S3Store",
+    "S3StoreInfo",
     "Store",
     "StoreInfo",
     "Tag",

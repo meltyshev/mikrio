@@ -54,10 +54,16 @@ fn guard_created_after_empty_inspection_is_not_adopted_or_replaced() -> TestResu
     let before = snapshot(&path)?;
     let manager = GuardManager::open(&path)?;
 
-    let error =
-        OpenedStore::open_prepared(path.clone(), None, &root, &initial, &manager, &REGISTRY)
-            .err()
-            .ok_or("a stale empty inspection must not adopt the competing guard")?;
+    let error = OpenedStore::open_prepared(
+        path.clone(),
+        None,
+        &root,
+        &initial,
+        &manager,
+        &crate::initialize::Target::Local(&LOCAL_REGISTRY),
+    )
+    .err()
+    .ok_or("a stale empty inspection must not adopt the competing guard")?;
 
     assert_eq!(error.failure(), OpenFailure::InvalidStoreDirectory);
     assert!(error.can_recheck_initialization());
@@ -145,9 +151,14 @@ fn ready_reacquisition_refuses_absent_or_regressed_marker_and_releases_guard() -
 
         // Exercise the internal post-acquisition recheck directly. This is
         // primitive refusal evidence, not a supported live-file-edit workflow.
-        let error = open_ready(path.clone(), None, guard, &REGISTRY)
-            .err()
-            .ok_or("changed ready state must be refused")?;
+        let error = open_ready(
+            path.clone(),
+            None,
+            guard,
+            &crate::initialize::Target::Local(&LOCAL_REGISTRY),
+        )
+        .err()
+        .ok_or("changed ready state must be refused")?;
 
         assert_eq!(error.failure(), expected);
         assert_eq!(snapshot(&path)?, before);

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use mikrio::{MutationOutcome, PutObjectInput, PutObjectOutput, Store};
+use mikrio::{MutationOutcome, PutObjectOutput, Store};
 use mikrio_embed::upload::Upload;
 use mikrio_embed::{CloseGate, HostRuntime, Pending, ProcessBound};
 
@@ -56,7 +56,7 @@ impl Drop for Listener {
     }
 }
 
-fn wait_close(wait: &mikrio_embed::CloseWait) -> Result<(), Error> {
+pub(crate) fn wait_close(wait: &mikrio_embed::CloseWait) -> Result<(), Error> {
     loop {
         let Some(outcome) = wait.wait(POLL_INTERVAL)? else {
             continue;
@@ -144,13 +144,21 @@ where
 
 pub(crate) struct WriterHandle(pub ProcessBound<Writer>);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WriterKind {
+    Object,
+    Part,
+    Enqueue,
+}
+
 enum Written {
+    Delivery(Box<mikrio::Delivery>),
     Object(PutObjectOutput),
     Part(mikrio::UploadPartOutput),
 }
 
 pub(crate) struct Writer {
-    is_part: bool,
+    kind: WriterKind,
     runtime: Arc<HostRuntime>,
     upload: Option<Upload>,
     pending: Option<Pending<Result<Written, mikrio::StorageError>>>,
@@ -160,42 +168,50 @@ pub(crate) struct Writer {
 
 impl Writer {
     pub(crate) fn begin(
-        owner: &Connection,
+        runtime: &Arc<HostRuntime>,
         upload: Upload,
-        input: PutObjectInput,
+        operation: impl Future<Output = Result<PutObjectOutput, mikrio::StorageError>> + Send + 'static,
     ) -> Result<Self, Error> {
-        let store = owner.store.clone();
-
-        let pending = owner
-            .runtime
-            .submit(async move { store.put_object(input).await.map(Written::Object) })
-            .map_err(|error| Error::from(error).mutation(MutationOutcome::NotCommitted))?;
-
-        Ok(Self {
-            is_part: false,
-            runtime: Arc::clone(&owner.runtime),
-            upload: Some(upload),
-            pending: Some(pending),
-            failure: None,
-            outcome: None,
+        Self::start(runtime, upload, WriterKind::Object, async move {
+            operation.await.map(Written::Object)
         })
     }
 
     pub(crate) fn begin_part(
-        owner: &Connection,
+        runtime: &Arc<HostRuntime>,
         upload: Upload,
-        input: mikrio::UploadPartInput,
+        operation: impl Future<Output = Result<mikrio::UploadPartOutput, mikrio::StorageError>>
+        + Send
+        + 'static,
     ) -> Result<Self, Error> {
-        let store = owner.store.clone();
+        Self::start(runtime, upload, WriterKind::Part, async move {
+            operation.await.map(Written::Part)
+        })
+    }
 
-        let pending = owner
-            .runtime
-            .submit(async move { store.upload_part(input).await.map(Written::Part) })
+    pub(crate) fn begin_enqueue(
+        runtime: &Arc<HostRuntime>,
+        upload: Upload,
+        operation: impl Future<Output = Result<mikrio::Delivery, mikrio::StorageError>> + Send + 'static,
+    ) -> Result<Self, Error> {
+        Self::start(runtime, upload, WriterKind::Enqueue, async move {
+            operation.await.map(Box::new).map(Written::Delivery)
+        })
+    }
+
+    fn start(
+        runtime: &Arc<HostRuntime>,
+        upload: Upload,
+        kind: WriterKind,
+        operation: impl Future<Output = Result<Written, mikrio::StorageError>> + Send + 'static,
+    ) -> Result<Self, Error> {
+        let pending = runtime
+            .submit(operation)
             .map_err(|error| Error::from(error).mutation(MutationOutcome::NotCommitted))?;
 
         Ok(Self {
-            is_part: true,
-            runtime: Arc::clone(&owner.runtime),
+            kind,
+            runtime: Arc::clone(runtime),
             upload: Some(upload),
             pending: Some(pending),
             failure: None,
@@ -232,28 +248,42 @@ impl Writer {
     }
 
     pub(crate) fn finish(&mut self) -> Result<PutObjectOutput, Error> {
-        if self.is_part {
+        if self.kind != WriterKind::Object {
             return Err(Error::invalid("part writer requires writer_finish_part")
                 .mutation(self.outcome.unwrap_or(MutationOutcome::NotCommitted)));
         }
 
         match self.finish_value()? {
             Written::Object(value) => Ok(value),
-            Written::Part(_) => Err(Error::new("IoError", "writer result kind mismatch")
-                .mutation(MutationOutcome::Committed)),
+            Written::Part(_) | Written::Delivery(_) => {
+                Err(Error::new("IoError", "writer result kind mismatch")
+                    .mutation(MutationOutcome::Committed))
+            }
         }
     }
 
     pub(crate) fn finish_part(&mut self) -> Result<mikrio::UploadPartOutput, Error> {
-        if !self.is_part {
+        if self.kind != WriterKind::Part {
             return Err(Error::invalid("object writer requires writer_finish")
                 .mutation(self.outcome.unwrap_or(MutationOutcome::NotCommitted)));
         }
 
         match self.finish_value()? {
             Written::Part(value) => Ok(value),
-            Written::Object(_) => Err(Error::new("IoError", "writer result kind mismatch")
-                .mutation(MutationOutcome::Committed)),
+            Written::Object(_) | Written::Delivery(_) => {
+                Err(Error::new("IoError", "writer result kind mismatch")
+                    .mutation(MutationOutcome::Committed))
+            }
+        }
+    }
+
+    pub(crate) fn finish_enqueue(&mut self) -> Result<Box<mikrio::Delivery>, Error> {
+        match self.finish_value()? {
+            Written::Delivery(value) => Ok(value),
+            Written::Object(_) | Written::Part(_) => {
+                Err(Error::new("IoError", "writer result kind mismatch")
+                    .mutation(MutationOutcome::Committed))
+            }
         }
     }
 
@@ -387,11 +417,16 @@ mod tests {
 
             let (upload, source) = Upload::channel();
 
-            let input = PutObjectInput::builder("attachments", "owned", source)
+            let input = mikrio::PutObjectInput::builder("attachments", "owned", source)
                 .build()
                 .expect("valid upload");
 
-            let mut writer = Writer::begin(owner, upload, input).expect("writer admission");
+            let store = owner.store.clone();
+
+            let mut writer = Writer::begin(&owner.runtime, upload, async move {
+                store.put_object(input).await
+            })
+            .expect("writer admission");
 
             writer.write(b"prefix").expect("real source consumption");
 

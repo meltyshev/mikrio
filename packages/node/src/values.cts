@@ -1,3 +1,5 @@
+import type { DeliveryState } from "./s3.cjs";
+
 /** Literal object tag; keys remain case-sensitive and values may be empty. */
 export interface Tag {
   readonly key: string;
@@ -74,6 +76,10 @@ export interface PutObjectInput {
 }
 
 export interface PutObjectOutput {
+  readonly versionId?: string | undefined;
+  readonly deliveryId?: string | undefined;
+  readonly deliveryState?: DeliveryState | undefined;
+  readonly checksumType?: ChecksumType | undefined;
   readonly etag: string;
   readonly checksumCrc32?: string | undefined;
   readonly checksumCrc32c?: string | undefined;

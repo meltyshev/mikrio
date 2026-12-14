@@ -4,7 +4,7 @@ use std::fmt;
 use std::path::Path;
 use std::time::Duration;
 
-use crate::{EpochMillis, OperationError, OperationFailure, StoreId};
+use crate::{EpochMillis, IdentityMarker, OperationError, OperationFailure, StoreId};
 use rusqlite::{Connection, OpenFlags, config::DbConfig};
 
 mod access;
@@ -12,6 +12,8 @@ mod admin;
 mod bucket_configuration;
 mod bucket_listing;
 mod buckets;
+#[cfg(feature = "s3")]
+pub(crate) mod cache;
 mod checkpoint;
 mod cors;
 pub(crate) mod gc;
@@ -28,7 +30,10 @@ mod token;
 mod transaction;
 pub use access::{AccessError, AccessRequest, OwnedAccessRequest, PublicAccessBlock};
 
-const DDL: &str = include_str!("../schema.sql");
+const LOCAL_DDL: &str = include_str!("../sql/local-1.sql");
+#[cfg(feature = "s3")]
+const S3_DDL: &str = include_str!("../sql/s3-1.sql");
+
 const STATEMENT_CACHE_CAPACITY: usize = 16;
 
 /// Immutable validated singleton values, without the continuation-token secret.
@@ -42,6 +47,8 @@ pub struct StoreRecord {
     pub region: String,
     /// Original creation instant, preserved on reopen/migration.
     pub created_at: EpochMillis,
+    #[cfg(feature = "s3")]
+    pub(crate) binding: Option<crate::s3::Binding>,
 }
 
 /// Private bootstrap values prepared before entering the SQL transaction.
@@ -63,6 +70,20 @@ impl BootstrapValues {
         store_id: StoreId,
         region: String,
         created_at: EpochMillis,
+    ) -> Result<Self, MetadataError> {
+        Self::for_registry(
+            &IdentityMarker::initializing(store_id),
+            region,
+            created_at,
+            &migration::LOCAL_REGISTRY,
+        )
+    }
+
+    pub(crate) fn for_registry(
+        marker: &IdentityMarker,
+        region: String,
+        created_at: EpochMillis,
+        registry: &migration::Registry,
     ) -> Result<Self, MetadataError> {
         if !valid_region(&region) {
             return Err(MetadataError::InvalidRegion);
@@ -92,7 +113,7 @@ impl BootstrapValues {
             canonical_owner_id.push(char::from(b"0123456789abcdef"[usize::from(byte & 15)]));
         }
 
-        let mut sweep_generations = vec![[0; 16]; 259];
+        let mut sweep_generations = vec![[0; 16]; 256 + namespace_sweeps(registry.is_s3).len()];
 
         for generation in &mut sweep_generations {
             getrandom::fill(generation).map_err(MetadataError::Entropy)?;
@@ -100,8 +121,10 @@ impl BootstrapValues {
 
         Ok(Self {
             record: StoreRecord {
-                store_id,
-                format_version: migration::REGISTRY.current().version,
+                store_id: marker.store_id(),
+                format_version: registry.current().version,
+                #[cfg(feature = "s3")]
+                binding: marker.binding.clone(),
                 region,
                 created_at,
             },
@@ -216,7 +239,7 @@ impl MetadataDatabase {
     /// Reports SQLite errors or unsupported runtime/configuration. Ordinary
     /// opens refuse non-WAL databases instead of changing their journal mode.
     pub fn open(path: &Path, mode: MetadataOpen) -> Result<Self, MetadataError> {
-        let database = Self::open_registered(path, mode, &migration::REGISTRY)?;
+        let database = Self::open_registered(path, mode, &migration::LOCAL_REGISTRY)?;
         database.enable_close_checkpoint()?;
         Ok(database)
     }
@@ -380,6 +403,11 @@ impl MetadataDatabase {
                 ],
             )?;
 
+            #[cfg(feature = "s3")]
+            if let Some(binding) = &values.record.binding {
+                cache::initialize(&transaction, binding)?;
+            }
+
             #[cfg(test)]
             crate::initialize::fault::hit("bootstrap.sql.singleton.after")
                 .map_err(MetadataError::Io)?;
@@ -389,11 +417,11 @@ impl MetadataDatabase {
                     "INSERT INTO maintenance_sweeps (task, shard, generation, upper_row_id, cursor_row_id, started_at_ms) VALUES (?1, ?2, ?3, 0, 0, ?4)",
                 )?;
 
-                let tasks = (0..256).map(|shard| ("gc_blobs", shard)).chain([
-                    ("expire_objects", -1),
-                    ("abort_uploads", -1),
-                    ("purge_receipts", -1),
-                ]);
+                let namespace = namespace_sweeps(self.registry.is_s3);
+
+                let tasks = (0..256)
+                    .map(|shard| ("gc_blobs", shard))
+                    .chain(namespace.iter().map(|&task| (task, -1)));
 
                 for ((task, shard), generation) in tasks.zip(&values.sweep_generations) {
                     statement.execute(rusqlite::params![
@@ -483,7 +511,7 @@ impl MetadataDatabase {
             return Err(MetadataError::Corrupt("invalid store singleton count"));
         }
 
-        validate_sweeps(&self.connection)?;
+        validate_sweeps(&self.connection, self.registry.is_s3)?;
 
         let (store_id, account, owner, region, shards, algorithm, token_length, created_at) =
             self.connection.query_row(
@@ -538,6 +566,12 @@ impl MetadataDatabase {
         Ok(StoreRecord {
             store_id,
             format_version: format.version,
+            #[cfg(feature = "s3")]
+            binding: if self.registry.is_s3 {
+                Some(cache::binding(&self.connection, &region)?)
+            } else {
+                None
+            },
             region,
             created_at,
         })
@@ -610,7 +644,18 @@ fn schema(
         .collect()
 }
 
-fn validate_sweeps(connection: &Connection) -> Result<(), MetadataError> {
+// Both stores sweep every payload shard. Only local stores own a namespace.
+fn namespace_sweeps(is_s3: bool) -> &'static [&'static str] {
+    if is_s3 {
+        return &[];
+    }
+
+    &["expire_objects", "abort_uploads", "purge_receipts"]
+}
+
+fn validate_sweeps(connection: &Connection, is_s3: bool) -> Result<(), MetadataError> {
+    let namespace = namespace_sweeps(is_s3);
+
     let mut statement = connection.prepare(
         "SELECT task, shard, length(generation), cursor_row_id, upper_row_id, started_at_ms FROM maintenance_sweeps LIMIT 260",
     )?;
@@ -628,8 +673,7 @@ fn validate_sweeps(connection: &Connection) -> Result<(), MetadataError> {
 
         let valid_task = match task.as_str() {
             "gc_blobs" => (0..=255).contains(&shard),
-            "expire_objects" | "abort_uploads" | "purge_receipts" => shard == -1,
-            _ => false,
+            _ => shard == -1 && namespace.contains(&task.as_str()),
         };
 
         if !valid_task
@@ -644,9 +688,8 @@ fn validate_sweeps(connection: &Connection) -> Result<(), MetadataError> {
         count += 1;
     }
 
-    // The exact schema's composite primary key makes these 259 legal identities
-    // unique; together they constitute the full fixed sweep inventory.
-    if count != 259 {
+    // The composite primary key makes each legal task and shard pair unique.
+    if count != 256 + namespace.len() {
         return Err(MetadataError::Corrupt("missing required maintenance sweep"));
     }
 
@@ -822,6 +865,8 @@ fn configure(connection: &Connection, mode: MetadataOpen) -> Result<(), Metadata
 mod tests {
     mod bucket_configuration;
     mod buckets;
+    #[cfg(feature = "s3")]
+    mod cache;
     mod corruption;
     mod maintenance;
     mod migration;
@@ -952,19 +997,35 @@ mod tests {
     }
 
     #[test]
-    fn format_one_schema_matches_frozen_contract() -> Result<(), Box<dyn std::error::Error>> {
-        use crate::metadata::migration::REGISTRY;
+    fn local_schema_matches_frozen_contract() -> Result<(), Box<dyn std::error::Error>> {
+        check_schema_contract(
+            &super::migration::LOCAL_REGISTRY,
+            include_str!("../../../tests/contract/local-schema.json"),
+        )
+    }
+
+    #[cfg(feature = "s3")]
+    #[test]
+    fn s3_schema_matches_frozen_contract() -> Result<(), Box<dyn std::error::Error>> {
+        check_schema_contract(
+            &super::migration::S3_REGISTRY,
+            include_str!("../../../tests/contract/s3-schema.json"),
+        )
+    }
+
+    fn check_schema_contract(
+        registry: &super::migration::Registry,
+        contract: &str,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         use sha2::{Digest, Sha256};
 
-        let contract: serde_json::Value =
-            serde_json::from_str(include_str!("../../../tests/contract/schema.json"))?;
-
+        let contract: serde_json::Value = serde_json::from_str(contract)?;
         let version = contract["format_version"]
             .as_i64()
             .ok_or("missing format version")?;
 
-        REGISTRY.validate()?;
-        let format = REGISTRY.format(version)?;
+        registry.validate()?;
+        let format = registry.format(version)?;
         let connection = Connection::open_in_memory()?;
         format.create_schema(&connection)?;
         let encoded = serde_json::to_vec(&schema(&connection)?)?;
@@ -1213,9 +1274,7 @@ mod tests {
         let first = database(&directory)?;
         assert_eq!(first.runtime_identity()?.0, "3.54.1");
 
-        first
-            .connection
-            .execute_batch(include_str!("../schema.sql"))?;
+        first.connection.execute_batch(LOCAL_DDL)?;
 
         assert!(matches!(
             first.connection.query_row::<String, _, _>(

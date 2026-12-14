@@ -347,12 +347,19 @@ impl PutObjectInputBuilder {
     /// Payload length/digest verification and condition evaluation occur during
     /// execution, with their own operation errors and mutation outcomes.
     pub fn build(self) -> Result<PutObjectInput, StorageError> {
+        self.build_with_length(ByteLength::for_put)
+    }
+
+    pub(crate) fn build_with_length(
+        self,
+        validate: fn(u64) -> Result<ByteLength, mikrio_core::object::ObjectValueError>,
+    ) -> Result<PutObjectInput, StorageError> {
         let object = ObjectRef::new(&self.bucket, &self.key)?;
         crate::bucket::validate_owner(self.expected_bucket_owner.as_deref())?;
 
         let content_length = self
             .content_length
-            .map(ByteLength::for_put)
+            .map(validate)
             .transpose()
             .map_err(StorageError::from_object)?;
 
@@ -396,6 +403,12 @@ impl PutObjectInputBuilder {
 /// Detached protocol facts returned after successful object publication.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PutObjectOutput {
+    #[cfg(feature = "s3")]
+    pub(crate) delivery: Option<(String, crate::DeliveryState)>,
+    #[cfg(feature = "s3")]
+    pub(crate) version_id: Option<String>,
+    #[cfg(feature = "s3")]
+    pub(crate) checksum_type: Option<crate::ChecksumType>,
     pub(crate) etag: String,
     pub(crate) checksum_crc32: Option<String>,
     pub(crate) checksum_crc32c: Option<String>,
@@ -445,6 +458,12 @@ impl PutObjectOutput {
         let checksum = facts.checksum();
 
         let mut result = PutObjectOutput {
+            #[cfg(feature = "s3")]
+            delivery: None,
+            #[cfg(feature = "s3")]
+            version_id: None,
+            #[cfg(feature = "s3")]
+            checksum_type: None,
             etag: facts.etag(),
             checksum_crc32: None,
             checksum_crc32c: None,
@@ -466,17 +485,13 @@ impl PutObjectOutput {
     }
 }
 
-impl crate::Store {
-    /// Publish the verified source durably, replacing the current object atomically.
-    /// The source is consumed once with bounded reads and is never replayed.
-    ///
-    /// # Errors
-    /// Reports source, length, digest, owner, condition and storage failures with
-    /// their mutation outcome. Cancellation before commit leaves the old mapping.
-    pub async fn put_object(&self, input: PutObjectInput) -> Result<PutObjectOutput, StorageError> {
-        let (bucket, key) = input.object.into_core();
+impl PutObjectInput {
+    pub(crate) fn into_core(
+        self,
+    ) -> Result<(mikrio_core::object::PutRequest, BodySource), StorageError> {
+        let (bucket, key) = self.object.into_core();
 
-        let tags = input
+        let tags = self
             .tags
             .map(|tags| ObjectTags::new(tags.into_iter().map(|tag| (tag.key, tag.value))))
             .transpose()
@@ -485,21 +500,96 @@ impl crate::Store {
         let request = mikrio_core::object::PutRequest {
             bucket,
             key,
-            expected_owner: input.expected_bucket_owner,
-            content_length: input.content_length,
-            representation: input.representation,
-            metadata: input.metadata,
+            expected_owner: self.expected_bucket_owner,
+            content_length: self.content_length,
+            representation: self.representation,
+            metadata: self.metadata,
             tags,
-            integrity: input.integrity,
-            conditions: input.conditions,
+            integrity: self.integrity,
+            conditions: self.conditions,
         };
+
+        Ok((request, self.body))
+    }
+}
+
+impl crate::Store {
+    /// Publish the verified source durably, replacing the current object atomically.
+    /// The source is consumed once with bounded reads and is never replayed.
+    ///
+    /// # Errors
+    /// Reports source, length, digest, owner, condition and storage failures with
+    /// their mutation outcome. Cancellation before commit leaves the old mapping.
+    pub async fn put_object(&self, input: PutObjectInput) -> Result<PutObjectOutput, StorageError> {
+        let (request, body) = input.into_core()?;
 
         let facts = self
             .connection
-            .put_object(request, input.body)
+            .put_object(request, body)
             .await
             .map_err(StorageError::from_operation)?;
 
         Ok(PutObjectOutput::from_facts(&facts))
+    }
+}
+
+#[cfg(feature = "s3")]
+impl PutObjectOutput {
+    /// Local receipt ID for a write-back acceptance.
+    #[must_use]
+    pub fn delivery_id(&self) -> Option<&str> {
+        self.delivery.as_ref().map(|(id, _)| id.as_str())
+    }
+
+    /// Receipt state observed at acceptance or replay.
+    #[must_use]
+    pub fn delivery_state(&self) -> Option<crate::DeliveryState> {
+        self.delivery.as_ref().map(|(_, state)| *state)
+    }
+
+    /// Origin version, when returned.
+    #[must_use]
+    pub fn version_id(&self) -> Option<&str> {
+        self.version_id.as_deref()
+    }
+
+    /// Checksum scope for the accepted object.
+    #[must_use]
+    pub const fn checksum_type(&self) -> Option<crate::ChecksumType> {
+        self.checksum_type
+    }
+
+    pub(crate) fn from_origin(output: mikrio_core::s3::Written) -> Self {
+        Self {
+            etag: output.etag,
+            delivery: output.delivery,
+            version_id: output.version_id,
+            checksum_type: output.checksum_type.map(crate::ChecksumType::from_core),
+            checksum_crc32: output.checksum_crc32,
+            checksum_crc32c: output.checksum_crc32c,
+            checksum_crc64_nvme: output.checksum_crc64_nvme,
+            checksum_sha1: output.checksum_sha1,
+            checksum_sha256: output.checksum_sha256,
+        }
+    }
+}
+
+#[cfg(feature = "s3")]
+impl crate::S3Store {
+    /// Stream one PUT under the bound write mode. Reader sources require a length.
+    ///
+    /// # Errors
+    /// Reports scope, fencing, integrity and service failures with mutation outcome.
+    pub async fn put_object(&self, input: PutObjectInput) -> Result<PutObjectOutput, StorageError> {
+        let (mut request, body) = input.into_core()?;
+        request.content_length = body.content_length(request.content_length)?;
+
+        self.connection
+            .put_object(request, body, || {
+                Ok(mikrio_core::integrity::ExpectedDigests::default())
+            })
+            .await
+            .map(PutObjectOutput::from_origin)
+            .map_err(StorageError::from_s3_write)
     }
 }

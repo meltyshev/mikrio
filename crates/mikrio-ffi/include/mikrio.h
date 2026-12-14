@@ -25,6 +25,8 @@
  *
  * Accepted prefix sizes, including the complete layout (bytes, all targets):
  * open_options: 24, 40, 56; listen_options: 8, 24, 40, 56, 88.
+ * s3_open_options: 72, 88, 104, 120, 136, 144, 160, 168, 176.
+ * cache_key_input: 40; list_deliveries_input: 8, 24, 40, 56, 72.
  * bucket_input: 24, 40; delete_input: 40, 56, 72.
  * put_input: 40 through 344 in steps of 16. Metadata and tag pointer/count
  * pairs are indivisible; neither pointer alone is an accepted prefix.
@@ -486,6 +488,311 @@ uint32_t mikrio_v1_body_read_chunk(const mikrio_v1_body_t *, uint8_t *,
                                    uint64_t, uint64_t *, mikrio_v1_error_t **);
 uint32_t mikrio_v1_body_close(const mikrio_v1_body_t *, mikrio_v1_error_t **);
 void mikrio_v1_body_release(mikrio_v1_body_t *);
+
+/* S3 connections use a dedicated directory. Write-back PUT and completion
+ * acknowledge local custody. Offline (1) requires an existing binding and
+ * selects local data only. Zero selects online write-through. Absent
+ * limits select creation defaults or existing limits. Explicit zero is a
+ * valid free space floor. The expected owner is a required account ID. */
+typedef struct mikrio_v1_s3_store mikrio_v1_s3_store_t;
+typedef struct mikrio_v1_s3_info mikrio_v1_s3_info_t;
+typedef struct mikrio_v1_s3_read_output mikrio_v1_s3_read_output_t;
+typedef struct mikrio_v1_cache_stats mikrio_v1_cache_stats_t;
+
+typedef struct {
+  uint64_t struct_size;
+  mikrio_v1_span_t directory;
+  mikrio_v1_span_t bucket;
+  mikrio_v1_span_t region;
+  mikrio_v1_span_t expected_bucket_owner;
+  mikrio_v1_optional_u64_t capacity_bytes;
+  mikrio_v1_optional_u64_t min_free_bytes;
+  mikrio_v1_optional_u64_t create_if_missing;
+  mikrio_v1_span_t profile;
+  uint64_t freshness;
+  mikrio_v1_optional_u64_t ttl_seconds;
+  uint64_t write_mode;
+  uint64_t offline;
+} mikrio_v1_s3_open_options_t;
+
+#define MIKRIO_V1_WRITE_THROUGH UINT64_C(0)
+#define MIKRIO_V1_WRITE_BACK UINT64_C(1)
+#define MIKRIO_V1_FRESHNESS_STRICT UINT64_C(0)
+#define MIKRIO_V1_FRESHNESS_TTL UINT64_C(1)
+#define MIKRIO_V1_FRESHNESS_IMMUTABLE UINT64_C(2)
+
+typedef struct {
+  uint64_t struct_size;
+  mikrio_v1_span_t bucket;
+  mikrio_v1_span_t key;
+} mikrio_v1_cache_key_input_t;
+
+typedef struct mikrio_v1_cache_removal mikrio_v1_cache_removal_t;
+typedef struct {
+  uint64_t entries_removed;
+  uint64_t bytes_retired;
+  uint64_t entries_skipped;
+} mikrio_v1_cache_removal_view_t;
+
+typedef struct mikrio_v1_s3_delete_object_output
+    mikrio_v1_s3_delete_object_output_t;
+typedef struct {
+  mikrio_v1_span_t version_id;
+  mikrio_v1_optional_u64_t delete_marker;
+} mikrio_v1_s3_delete_object_output_view_t;
+
+typedef struct {
+  mikrio_v1_span_t store_id;
+  uint32_t format_version;
+  uint32_t reserved;
+  mikrio_v1_span_t directory;
+  mikrio_v1_span_t region;
+  mikrio_v1_span_t bucket;
+  mikrio_v1_span_t expected_bucket_owner;
+  uint64_t capacity_bytes;
+  uint64_t min_free_bytes;
+} mikrio_v1_s3_info_view_t;
+
+typedef struct {
+  uint64_t capacity_bytes;
+  uint64_t resident_bytes;
+  uint64_t evictable_bytes;
+  uint64_t reserved_bytes;
+  uint64_t retired_bytes;
+  uint64_t local_read_bytes;
+  uint64_t remote_read_bytes;
+  uint64_t remote_requests;
+  uint64_t validation_requests;
+  uint64_t evictions;
+  uint64_t bypasses;
+} mikrio_v1_cache_stats_view_t;
+
+typedef struct {
+  mikrio_v1_optional_u64_t remote_status;
+  mikrio_v1_span_t remote_code;
+  mikrio_v1_span_t request_id;
+} mikrio_v1_error_remote_view_t;
+
+typedef struct {
+  uint64_t content_length;
+  mikrio_v1_span_t etag;
+  int64_t last_modified_ms;
+  const mikrio_v1_pair_t *metadata;
+  uint64_t metadata_count;
+  mikrio_v1_optional_u64_t tag_count;
+  mikrio_v1_span_t version_id;
+  mikrio_v1_span_t content_type;
+  mikrio_v1_span_t content_encoding;
+  mikrio_v1_span_t content_disposition;
+  mikrio_v1_span_t content_language;
+  mikrio_v1_span_t cache_control;
+  mikrio_v1_optional_i64_t expires;
+  mikrio_v1_span_t content_range;
+  mikrio_v1_optional_u64_t parts_count;
+  mikrio_v1_span_t checksum_crc32;
+  mikrio_v1_span_t checksum_crc32c;
+  mikrio_v1_span_t checksum_sha1;
+  mikrio_v1_span_t checksum_sha256;
+  mikrio_v1_span_t checksum_crc64_nvme;
+  mikrio_v1_span_t checksum_type;
+} mikrio_v1_s3_read_view_t;
+
+uint32_t mikrio_v1_s3_store_open(const mikrio_v1_s3_open_options_t *,
+                                 mikrio_v1_s3_store_t **, mikrio_v1_error_t **);
+uint32_t mikrio_v1_s3_store_close(const mikrio_v1_s3_store_t *,
+                                  mikrio_v1_error_t **);
+void mikrio_v1_s3_store_release(mikrio_v1_s3_store_t *);
+uint32_t mikrio_v1_s3_store_info(const mikrio_v1_s3_store_t *,
+                                 mikrio_v1_s3_info_t **, mikrio_v1_error_t **);
+mikrio_v1_s3_info_view_t mikrio_v1_s3_info_view(const mikrio_v1_s3_info_t *);
+uint64_t mikrio_v1_s3_info_write_mode(const mikrio_v1_s3_info_t *);
+uint64_t mikrio_v1_s3_info_offline(const mikrio_v1_s3_info_t *);
+uint64_t mikrio_v1_s3_info_freshness(const mikrio_v1_s3_info_t *);
+mikrio_v1_optional_u64_t
+mikrio_v1_s3_info_ttl_seconds(const mikrio_v1_s3_info_t *);
+void mikrio_v1_s3_info_release(mikrio_v1_s3_info_t *);
+
+uint32_t mikrio_v1_s3_store_delete_object(
+    const mikrio_v1_s3_store_t *, const mikrio_v1_delete_input_t *,
+    mikrio_v1_s3_delete_object_output_t **, mikrio_v1_error_t **);
+mikrio_v1_s3_delete_object_output_view_t mikrio_v1_s3_delete_object_output_view(
+    const mikrio_v1_s3_delete_object_output_t *);
+void mikrio_v1_s3_delete_object_output_release(
+    mikrio_v1_s3_delete_object_output_t *);
+uint32_t mikrio_v1_s3_store_head_bucket(const mikrio_v1_s3_store_t *,
+                                        const mikrio_v1_bucket_input_t *,
+                                        mikrio_v1_bucket_output_t **,
+                                        mikrio_v1_error_t **);
+uint32_t mikrio_v1_s3_store_list_objects_v2(
+    const mikrio_v1_s3_store_t *, const mikrio_v1_list_objects_v2_input_t *,
+    mikrio_v1_list_objects_v2_output_t **, mikrio_v1_error_t **);
+uint32_t mikrio_v1_s3_store_get_object(const mikrio_v1_s3_store_t *,
+                                       const mikrio_v1_read_input_t *,
+                                       mikrio_v1_s3_read_output_t **,
+                                       mikrio_v1_body_t **,
+                                       mikrio_v1_error_t **);
+uint32_t mikrio_v1_s3_store_head_object(const mikrio_v1_s3_store_t *,
+                                        const mikrio_v1_read_input_t *,
+                                        mikrio_v1_s3_read_output_t **,
+                                        mikrio_v1_error_t **);
+mikrio_v1_s3_read_view_t
+mikrio_v1_s3_read_output_view(const mikrio_v1_s3_read_output_t *);
+void mikrio_v1_s3_read_output_release(mikrio_v1_s3_read_output_t *);
+mikrio_v1_error_remote_view_t
+mikrio_v1_error_remote_view(const mikrio_v1_error_t *);
+
+uint32_t mikrio_v1_s3_store_get_cache_stats(const mikrio_v1_s3_store_t *,
+                                            mikrio_v1_cache_stats_t **,
+                                            mikrio_v1_error_t **);
+mikrio_v1_cache_stats_view_t
+mikrio_v1_cache_stats_view(const mikrio_v1_cache_stats_t *);
+uint64_t mikrio_v1_cache_stats_pinned_bytes(const mikrio_v1_cache_stats_t *);
+uint64_t mikrio_v1_cache_stats_delivery_bytes(const mikrio_v1_cache_stats_t *);
+void mikrio_v1_cache_stats_release(mikrio_v1_cache_stats_t *);
+uint32_t mikrio_v1_s3_store_pin_object(const mikrio_v1_s3_store_t *,
+                                       const mikrio_v1_cache_key_input_t *,
+                                       mikrio_v1_error_t **);
+uint32_t mikrio_v1_s3_store_unpin_object(const mikrio_v1_s3_store_t *,
+                                         const mikrio_v1_cache_key_input_t *,
+                                         mikrio_v1_error_t **);
+uint32_t mikrio_v1_s3_store_evict_object(const mikrio_v1_s3_store_t *,
+                                         const mikrio_v1_cache_key_input_t *,
+                                         mikrio_v1_cache_removal_t **,
+                                         mikrio_v1_error_t **);
+uint32_t mikrio_v1_s3_store_clear_cache(const mikrio_v1_s3_store_t *,
+                                        mikrio_v1_cache_removal_t **,
+                                        mikrio_v1_error_t **);
+mikrio_v1_cache_removal_view_t
+mikrio_v1_cache_removal_view(const mikrio_v1_cache_removal_t *);
+void mikrio_v1_cache_removal_release(mikrio_v1_cache_removal_t *);
+
+/* Explicit local handoff. The nested PUT input must include content_length.
+ * Only enqueue_writer_finish accepts this handoff. Store close and worker close
+ * never flush. Receipt and page views borrow their detached allocation.
+ * Delivery timestamps are Unix milliseconds. */
+typedef struct mikrio_v1_delivery mikrio_v1_delivery_t;
+typedef struct mikrio_v1_delivery_summary mikrio_v1_delivery_summary_t;
+typedef struct mikrio_v1_list_deliveries_output
+    mikrio_v1_list_deliveries_output_t;
+typedef struct mikrio_v1_enqueue_writer mikrio_v1_enqueue_writer_t;
+typedef struct mikrio_v1_delivery_worker mikrio_v1_delivery_worker_t;
+
+typedef struct {
+  uint64_t struct_size;
+  mikrio_v1_span_t delivery_id;
+  const mikrio_v1_put_input_t *object;
+} mikrio_v1_enqueue_object_input_t;
+
+typedef struct {
+  uint64_t struct_size;
+  mikrio_v1_span_t delivery_id;
+} mikrio_v1_delivery_input_t;
+
+typedef struct {
+  uint64_t struct_size;
+  mikrio_v1_span_t delivery_id;
+  mikrio_v1_span_t sha256;
+} mikrio_v1_discard_delivery_input_t;
+
+typedef struct {
+  uint64_t struct_size;
+  mikrio_v1_span_t key;
+  mikrio_v1_span_t state;
+  mikrio_v1_optional_u64_t max_results;
+  mikrio_v1_span_t continuation_token;
+} mikrio_v1_list_deliveries_input_t;
+
+typedef struct {
+  uint64_t struct_size;
+  uint64_t timeout_ms;
+} mikrio_v1_flush_deliveries_input_t;
+
+typedef struct {
+  mikrio_v1_span_t delivery_id;
+  mikrio_v1_span_t bucket;
+  mikrio_v1_span_t key;
+  mikrio_v1_span_t state;
+  uint64_t content_length;
+  mikrio_v1_span_t sha256;
+  uint64_t attempts;
+  int64_t accepted_at;
+  int64_t updated_at;
+  uint64_t local_available;
+  mikrio_v1_optional_i64_t next_attempt_at;
+  mikrio_v1_span_t last_error_code;
+  mikrio_v1_optional_i64_t confirmed_at;
+  mikrio_v1_span_t etag;
+  mikrio_v1_span_t version_id;
+  uint64_t cleanup_pending;
+  uint64_t orphan_risk;
+} mikrio_v1_delivery_view_t;
+
+typedef struct {
+  uint64_t complete;
+  uint64_t total;
+  uint64_t confirmed;
+  uint64_t pending;
+  uint64_t uncertain;
+  uint64_t blocked;
+  uint64_t conflicts;
+  uint64_t discarded;
+  uint64_t timed_out;
+} mikrio_v1_delivery_summary_view_t;
+
+typedef struct {
+  uint64_t item_count;
+  mikrio_v1_span_t next_continuation_token;
+} mikrio_v1_list_deliveries_output_view_t;
+
+uint32_t mikrio_v1_s3_store_begin_enqueue_object(
+    const mikrio_v1_s3_store_t *, const mikrio_v1_enqueue_object_input_t *,
+    mikrio_v1_enqueue_writer_t **, mikrio_v1_error_t **);
+uint32_t mikrio_v1_s3_store_get_delivery(const mikrio_v1_s3_store_t *,
+                                         const mikrio_v1_delivery_input_t *,
+                                         mikrio_v1_delivery_t **,
+                                         mikrio_v1_error_t **);
+uint32_t
+mikrio_v1_s3_store_get_delivery_body(const mikrio_v1_s3_store_t *,
+                                     const mikrio_v1_delivery_input_t *,
+                                     mikrio_v1_body_t **, mikrio_v1_error_t **);
+uint32_t mikrio_v1_s3_store_list_deliveries(
+    const mikrio_v1_s3_store_t *, const mikrio_v1_list_deliveries_input_t *,
+    mikrio_v1_list_deliveries_output_t **, mikrio_v1_error_t **);
+uint32_t mikrio_v1_s3_store_retry_delivery(const mikrio_v1_s3_store_t *,
+                                           const mikrio_v1_delivery_input_t *,
+                                           mikrio_v1_delivery_t **,
+                                           mikrio_v1_error_t **);
+uint32_t mikrio_v1_s3_store_discard_delivery(
+    const mikrio_v1_s3_store_t *, const mikrio_v1_discard_delivery_input_t *,
+    mikrio_v1_delivery_t **, mikrio_v1_error_t **);
+uint32_t mikrio_v1_s3_store_start_delivery(const mikrio_v1_s3_store_t *,
+                                           mikrio_v1_delivery_worker_t **,
+                                           mikrio_v1_error_t **);
+uint32_t mikrio_v1_s3_store_flush_deliveries(
+    const mikrio_v1_s3_store_t *, const mikrio_v1_flush_deliveries_input_t *,
+    mikrio_v1_delivery_summary_t **, mikrio_v1_error_t **);
+uint32_t mikrio_v1_enqueue_writer_write(mikrio_v1_enqueue_writer_t *,
+                                        mikrio_v1_span_t, mikrio_v1_error_t **);
+uint32_t mikrio_v1_enqueue_writer_finish(mikrio_v1_enqueue_writer_t *,
+                                         mikrio_v1_delivery_t **,
+                                         mikrio_v1_error_t **);
+uint32_t mikrio_v1_enqueue_writer_abort(mikrio_v1_enqueue_writer_t *,
+                                        mikrio_v1_error_t **);
+uint32_t mikrio_v1_delivery_worker_close(const mikrio_v1_delivery_worker_t *,
+                                         mikrio_v1_error_t **);
+mikrio_v1_delivery_view_t mikrio_v1_delivery_view(const mikrio_v1_delivery_t *);
+mikrio_v1_delivery_summary_view_t
+mikrio_v1_delivery_summary_view(const mikrio_v1_delivery_summary_t *);
+mikrio_v1_list_deliveries_output_view_t mikrio_v1_list_deliveries_output_view(
+    const mikrio_v1_list_deliveries_output_t *);
+mikrio_v1_delivery_view_t mikrio_v1_list_deliveries_output_item(
+    const mikrio_v1_list_deliveries_output_t *, uint64_t);
+void mikrio_v1_delivery_release(mikrio_v1_delivery_t *);
+void mikrio_v1_delivery_summary_release(mikrio_v1_delivery_summary_t *);
+void mikrio_v1_list_deliveries_output_release(
+    mikrio_v1_list_deliveries_output_t *);
+void mikrio_v1_enqueue_writer_release(mikrio_v1_enqueue_writer_t *);
+void mikrio_v1_delivery_worker_release(mikrio_v1_delivery_worker_t *);
 
 /* Optional hook: one registration per Store wrapper, one serialized background
  * callback thread. Event text is bounded/redacted and borrowed until return;
@@ -1483,6 +1790,7 @@ typedef struct {
   mikrio_v1_span_t key;
   mikrio_v1_span_t upload_id;
   int64_t initiated_ms;
+  /* S3 listings can omit either checksum field. */
   mikrio_v1_span_t checksum_algorithm;
   mikrio_v1_span_t checksum_type;
 } mikrio_v1_multipart_upload_summary_view_t;
@@ -1521,6 +1829,57 @@ mikrio_v1_span_t mikrio_v1_list_multipart_uploads_output_prefix(
 uint32_t mikrio_v1_writer_finish_part(mikrio_v1_writer_t *,
                                       mikrio_v1_upload_part_output_t **,
                                       mikrio_v1_error_t **);
+
+/* Only loopback addresses and fresh listener credentials are supported. */
+uint32_t mikrio_v1_s3_store_listen(const mikrio_v1_s3_store_t *,
+                                   const mikrio_v1_listen_options_t *,
+                                   mikrio_v1_server_t **, mikrio_v1_error_t **);
+
+/* S3 streaming writes require content_length. Use writer_finish for objects
+ * and writer_finish_part for parts. Only finish acknowledges success.
+ * In WRITE_BACK mode, PUT and multipart completion acknowledge local custody.
+ * The delivery accessors borrow the result and return empty spans otherwise. */
+uint32_t mikrio_v1_s3_store_begin_put_object(const mikrio_v1_s3_store_t *,
+                                             const mikrio_v1_put_input_t *,
+                                             mikrio_v1_writer_t **,
+                                             mikrio_v1_error_t **);
+uint32_t mikrio_v1_s3_store_create_multipart_upload(
+    const mikrio_v1_s3_store_t *,
+    const mikrio_v1_create_multipart_upload_input_t *,
+    mikrio_v1_create_multipart_upload_output_t **, mikrio_v1_error_t **);
+uint32_t mikrio_v1_s3_store_begin_upload_part(
+    const mikrio_v1_s3_store_t *, const mikrio_v1_upload_part_input_t *,
+    mikrio_v1_writer_t **, mikrio_v1_error_t **);
+uint32_t mikrio_v1_s3_store_complete_multipart_upload(
+    const mikrio_v1_s3_store_t *,
+    const mikrio_v1_complete_multipart_upload_input_t *,
+    mikrio_v1_complete_multipart_upload_output_t **, mikrio_v1_error_t **);
+uint32_t mikrio_v1_s3_store_abort_multipart_upload(
+    const mikrio_v1_s3_store_t *,
+    const mikrio_v1_abort_multipart_upload_input_t *, mikrio_v1_error_t **);
+uint32_t mikrio_v1_s3_store_list_parts(const mikrio_v1_s3_store_t *,
+                                       const mikrio_v1_list_parts_input_t *,
+                                       mikrio_v1_list_parts_output_t **,
+                                       mikrio_v1_error_t **);
+uint32_t mikrio_v1_s3_store_list_multipart_uploads(
+    const mikrio_v1_s3_store_t *,
+    const mikrio_v1_list_multipart_uploads_input_t *,
+    mikrio_v1_list_multipart_uploads_output_t **, mikrio_v1_error_t **);
+/* Optional spans borrow the detached write result. */
+mikrio_v1_span_t
+mikrio_v1_put_output_delivery_id(const mikrio_v1_put_output_t *);
+mikrio_v1_span_t
+mikrio_v1_put_output_delivery_state(const mikrio_v1_put_output_t *);
+mikrio_v1_span_t mikrio_v1_complete_multipart_upload_output_delivery_id(
+    const mikrio_v1_complete_multipart_upload_output_t *);
+mikrio_v1_span_t mikrio_v1_complete_multipart_upload_output_delivery_state(
+    const mikrio_v1_complete_multipart_upload_output_t *);
+mikrio_v1_span_t
+mikrio_v1_put_output_version_id(const mikrio_v1_put_output_t *);
+mikrio_v1_span_t
+mikrio_v1_put_output_checksum_type(const mikrio_v1_put_output_t *);
+mikrio_v1_span_t mikrio_v1_complete_multipart_upload_output_version_id(
+    const mikrio_v1_complete_multipart_upload_output_t *);
 
 #ifdef __cplusplus
 }

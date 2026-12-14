@@ -133,24 +133,7 @@ impl Connection {
                 #[cfg(test)]
                 crate::protocol_fault::hit("read", "open.before")?;
 
-                let directory = owner
-                    .directory(&path)?
-                    .open_child("objects")?
-                    .open_child(&format!("{:02x}", blob_id.shard()))?;
-
-                let mut file = directory.open_file(&blob_id.to_string()).map_err(|error| {
-                    let failure = if error.kind() == io::ErrorKind::NotFound {
-                        OperationFailure::StoreCorrupt
-                    } else {
-                        OperationFailure::IoError
-                    };
-
-                    OperationError::caused(failure, error)
-                })?;
-
-                if file.metadata()?.len() != length {
-                    return Err(OperationError::new(OperationFailure::StoreCorrupt));
-                }
+                let mut file = owner.open_payload(&path, blob_id, length)?;
 
                 if offset != 0 {
                     file.seek(SeekFrom::Start(offset))?;
@@ -166,30 +149,48 @@ impl Connection {
             })
             .await?;
 
-            let (sender, receiver) = mpsc::channel(1);
-            let (finished, terminal) = oneshot::channel();
-            let closing = operation.state.closing.subscribe();
-
-            drop(tokio::spawn(async move {
-                let result = contain(drive(file, receiver, operation)).await;
-                let _delivery = finished.send(result.map_err(io::Error::other));
-            }));
-
-            let source = FileSource {
-                sender,
-                pending: None,
-                terminal,
+            let body = response_body(
+                operation,
                 cancellation,
-                closing,
-                eof: remaining == 0,
-                joined: false,
-            };
+                remaining,
+                move |receiver, owner| drive(file, receiver, owner),
+            );
 
-            return Ok((selected, ReadBody::new(source)));
+            return Ok((selected, body));
         }
 
         Err(OperationError::new(OperationFailure::StoreBusy))
     }
+}
+
+pub(in crate::connection) fn response_body<F>(
+    operation: Arc<Operation>,
+    cancellation: CancelOnDrop,
+    remaining: u64,
+    drive: impl FnOnce(mpsc::Receiver<ReadWork>, Arc<Operation>) -> F,
+) -> ReadBody
+where
+    F: Future<Output = Result<(), OperationError>> + Send + 'static,
+{
+    let (sender, receiver) = mpsc::channel(1);
+    let (finished, terminal) = oneshot::channel();
+    let closing = operation.state.closing.subscribe();
+    let driver = drive(receiver, operation);
+
+    drop(tokio::spawn(async move {
+        let result = contain(driver).await;
+        let _delivery = finished.send(result.map_err(io::Error::other));
+    }));
+
+    ReadBody::new(ResponseSource {
+        sender,
+        pending: None,
+        terminal,
+        cancellation,
+        closing,
+        eof: remaining == 0,
+        joined: false,
+    })
 }
 
 // Field order closes the descriptor before its shard and operation owners.
@@ -201,9 +202,9 @@ struct FileOwner {
     remaining: u64,
 }
 
-struct ReadWork {
-    length: usize,
-    reply: oneshot::Sender<Result<(Vec<u8>, bool), OperationError>>,
+pub(in crate::connection) struct ReadWork {
+    pub(in crate::connection) length: usize,
+    pub(in crate::connection) reply: oneshot::Sender<Result<(Vec<u8>, bool), OperationError>>,
 }
 
 async fn drive(
@@ -272,7 +273,7 @@ async fn drive(
 
 type ReadReply = oneshot::Receiver<Result<(Vec<u8>, bool), OperationError>>;
 
-struct FileSource {
+struct ResponseSource {
     sender: mpsc::Sender<ReadWork>,
     pending: Option<ReadReply>,
     terminal: oneshot::Receiver<io::Result<()>>,
@@ -282,7 +283,7 @@ struct FileSource {
     joined: bool,
 }
 
-impl ReadSource for FileSource {
+impl ReadSource for ResponseSource {
     fn poll_read(
         mut self: Pin<&mut Self>,
         context: &mut Context<'_>,
@@ -309,7 +310,7 @@ impl ReadSource for FileSource {
             };
 
             if self.sender.try_send(work).is_err() {
-                return Poll::Ready(Err(io::Error::other("file reader unavailable").into()));
+                return Poll::Ready(Err(io::Error::other("body reader unavailable").into()));
             }
 
             self.pending = Some(response);
@@ -334,7 +335,7 @@ impl ReadSource for FileSource {
             }
             Ok(Err(error)) => Poll::Ready(Err(io::Error::other(error).into())),
             Err(_) if *self.closing.borrow() => Poll::Ready(Err(BodyError::closed())),
-            Err(_) => Poll::Ready(Err(io::Error::other("file reader stopped").into())),
+            Err(_) => Poll::Ready(Err(io::Error::other("body reader stopped").into())),
         }
     }
 
@@ -354,7 +355,7 @@ impl ReadSource for FileSource {
 
                 Poll::Ready(
                     result.unwrap_or_else(|_| {
-                        Err(io::Error::other("file driver result unavailable"))
+                        Err(io::Error::other("body driver result unavailable"))
                     }),
                 )
             }

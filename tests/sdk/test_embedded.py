@@ -20,6 +20,7 @@ import botocore
 from botocore.config import Config
 from botocore.exceptions import ClientError
 from conditional_write import Readback, check_conflict, create
+from mikrio import S3Store
 from mikrio.testing import S3TestError, s3_test
 from observations import EXPECTED, compare, observe
 from scenario import exercise, multipart
@@ -31,6 +32,26 @@ def read_scenario(name: str) -> dict[str, Any]:
 
 
 class EmbeddedTests(unittest.TestCase):
+    def test_s3_client_rejects_a_foreign_bucket_before_origin_dispatch(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            with S3Store.open(
+                directory=directory,
+                bucket="field-photos",
+                region="eu-west-1",
+                expected_bucket_owner="012345678901",
+            ) as store:
+                client = store.boto3_client()
+                self.assertTrue(client.meta.endpoint_url.endswith(".invalid"))
+
+                with self.assertRaises(ClientError) as failure:
+                    client.get_object(Bucket="another-bucket", Key="originals/4217.jpg")
+
+                self.assertEqual(
+                    failure.exception.response["Error"]["Code"], "AccessDenied"
+                )
+
+                self.assertEqual(store.get_cache_stats().remote_requests, 0)
+
     def test_shared_scenarios(self) -> None:
         self.assertEqual(boto3.__version__, botocore.__version__)
 

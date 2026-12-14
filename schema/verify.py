@@ -20,9 +20,13 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DDL = (ROOT / "crates/mikrio-core/schema.sql").read_text(encoding="utf-8")
-EXPECTED = json.loads((ROOT / "tests/contract/schema.json").read_text())
-TABLES = (
+SQL = ROOT / "crates/mikrio-core/sql"
+# Preserve line endings exactly as Rust's include_str! embeds them.
+LOCAL_DDL = (SQL / "local-1.sql").read_bytes().decode("utf-8")
+S3_DDL = (SQL / "s3-1.sql").read_bytes().decode("utf-8")
+LOCAL_EXPECTED = json.loads((ROOT / "tests/contract/local-schema.json").read_text())
+S3_EXPECTED = json.loads((ROOT / "tests/contract/s3-schema.json").read_text())
+LOCAL_TABLES = (
     "store_metadata",
     "principals",
     "access_keys",
@@ -66,11 +70,300 @@ def connect(path: str | Path = ":memory:") -> sqlite3.Connection:
     return connection
 
 
+def fingerprint(connection: sqlite3.Connection) -> str:
+    definitions = connection.execute(
+        "SELECT type, name, tbl_name, sql FROM sqlite_schema "
+        "WHERE name NOT GLOB 'sqlite_*' ORDER BY type, name"
+    ).fetchall()
+
+    encoded = json.dumps(definitions, ensure_ascii=False, separators=(",", ":")).encode(
+        "utf-8"
+    )
+
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def table_names(connection: sqlite3.Connection) -> tuple[str, ...]:
+    return tuple(
+        row[0]
+        for row in connection.execute(
+            "SELECT name FROM sqlite_schema WHERE type='table' "
+            "AND name NOT GLOB 'sqlite_*' ORDER BY rowid"
+        )
+    )
+
+
 class SchemaTests(unittest.TestCase):
+    def test_foreign_key_child_lookups_have_declared_indexes(self) -> None:
+        for store, ddl in (("local", LOCAL_DDL), ("s3", S3_DDL)):
+            with self.subTest(store=store), closing(connect()) as db:
+                db.executescript(ddl)
+
+                for table in table_names(db):
+                    self.check_foreign_key_indexes(db, table)
+
+    def check_foreign_key_indexes(self, db: sqlite3.Connection, table: str) -> None:
+        columns = {row[1]: row[2] for row in db.execute(f"PRAGMA table_info({table})")}
+        keys: dict[int, list[str]] = {}
+
+        for key in db.execute(f"PRAGMA foreign_key_list({table})"):
+            keys.setdefault(key[0], []).append(key[3])
+
+        values = {"TEXT": "key", "BLOB": new_identity(), "INTEGER": 1}
+
+        for fields in keys.values():
+            with self.subTest(table=table, fields=fields):
+                predicate = " AND ".join(f"{field}=?" for field in fields)
+                rows = db.execute(
+                    f"EXPLAIN QUERY PLAN SELECT 1 FROM {table} WHERE {predicate}",
+                    tuple(values[columns[field]] for field in fields),
+                )
+                plan = " ".join(row[3] for row in rows)
+
+                self.assertIn("SEARCH ", plan)
+                self.assertNotIn("SCAN ", plan)
+                self.assertNotIn("AUTOMATIC", plan)
+                self.assertNotIn("TEMP B-TREE", plan)
+
+
+class S3SchemaTests(unittest.TestCase):
     def setUp(self) -> None:
         self.db = connect()
         self.addCleanup(self.db.close)
-        self.db.executescript("BEGIN IMMEDIATE;\n" + DDL + "\nCOMMIT;")
+        self.db.executescript("BEGIN IMMEDIATE;\n" + S3_DDL + "\nCOMMIT;")
+
+        self.db.execute(
+            "INSERT INTO store_metadata VALUES "
+            "(1, ?, '123456789012', ?, 1, 'us-east-1', 256, 'first_byte', ?, 0)",
+            (new_identity(), "ab" * 32, bytes(32)),
+        )
+
+        self.db.execute(
+            "INSERT INTO cache_metadata (singleton_id, partition, authority, "
+            "bucket, expected_bucket_owner, write_mode, capacity_bytes, min_free_bytes) "
+            "VALUES (1, 'aws', 's3.us-east-1.amazonaws.com', 'photos', "
+            "'012345678901', 'WriteThrough', 8, 0)"
+        )
+
+    def test_s3_format_and_directory_identity(self) -> None:
+        self.assertEqual(
+            fingerprint(self.db),
+            S3_EXPECTED["schema_sha256"],
+            f"S3 storage format {S3_EXPECTED['format_version']} changed",
+        )
+
+        self.assertEqual(table_names(self.db), tuple(S3_EXPECTED["tables"]))
+        tables = {row[1]: row for row in self.db.execute("PRAGMA table_list")}
+
+        for table, fields in S3_EXPECTED["tables"].items():
+            self.assertEqual(tables[table][5], 1, f"{table} must be STRICT")
+            columns = self.db.execute(f"PRAGMA table_info({table})")
+            self.assertEqual([row[1] for row in columns], fields)
+
+        query = "SELECT sql FROM sqlite_schema WHERE name = 'store_metadata'"
+
+        with closing(connect()) as local:
+            local.executescript(LOCAL_DDL)
+
+            self.assertEqual(
+                self.db.execute(query).fetchone(), local.execute(query).fetchone()
+            )
+
+    def test_key_and_upload_lookups_use_indexes(self) -> None:
+        queries = [
+            (
+                "SELECT 1 FROM blobs WHERE gc_pending = 1 AND state = 'reserved' "
+                "AND write_kind = 'cache_fill' AND target_key = ?",
+                b"key",
+            ),
+            ("SELECT 1 FROM delivery_uploads WHERE delivery_id = ?", "job"),
+        ]
+
+        for query, value in queries:
+            with self.subTest(query=query):
+                plan = self.db.execute("EXPLAIN QUERY PLAN " + query, (value,))
+                self.assertIn("SEARCH ", " ".join(row[3] for row in plan))
+
+    def test_local_listing_uses_ordered_key_ranges(self) -> None:
+        rows = self.db.execute(
+            "EXPLAIN QUERY PLAN SELECT key FROM local_objects "
+            "WHERE key >= ?1 AND (?2 OR priority = 0) ORDER BY key LIMIT 1",
+            (b"prefix/", True),
+        )
+        plan = " ".join(row[3] for row in rows)
+        self.assertIn("deliveries_visible_idx", plan)
+        self.assertIn("cache_entries_complete_idx", plan)
+        self.assertNotIn("TEMP B-TREE", plan)
+
+    def accept_delivery(self) -> None:
+        blob = new_identity()
+
+        self.db.execute(
+            "INSERT INTO blobs (blob_id, shard, write_kind, target_key, selector, "
+            "state, byte_length, created_at_ms, gc_pending, delivery_id) "
+            "VALUES (?, ?, 'delivery', x'61', '', 'reserved', 8, 0, 1, 'job')",
+            (blob, blob[0]),
+        )
+
+        accept = (
+            "INSERT INTO deliveries (delivery_id, key, accepted_sequence, state, "
+            "blob_id, byte_length, sha256, token, representation, part_bytes, "
+            "accepted_at_ms, updated_at_ms, next_attempt_ms, local_algorithm, local_checksum) "
+            "VALUES ('job', x'61', 1, 'Pending', ?, 8, zeroblob(32), zeroblob(32), "
+            "x'00', 5242880, 0, 0, 0, 'CRC32', 'AAAAAA==')"
+        )
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(accept, (blob,))
+
+        self.db.execute("UPDATE blobs SET state='ready', gc_pending=0")
+        self.db.execute(accept, (blob,))
+
+    def test_a_delivery_keeps_its_ready_blob_until_terminal_settlement(self) -> None:
+        self.accept_delivery()
+        retire = "UPDATE blobs SET state='deleting', gc_pending=1"
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("UPDATE deliveries SET local_checksum=NULL")
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("UPDATE deliveries SET next_attempt_ms=NULL")
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(retire)
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(
+                "UPDATE deliveries SET state='Confirmed', terminal_sequence=2, "
+                "blob_id=NULL, next_attempt_ms=NULL"
+            )
+
+        self.db.execute(
+            "UPDATE deliveries SET state='Discarded', terminal_sequence=2, "
+            "blob_id=NULL, next_attempt_ms=NULL"
+        )
+
+        self.db.execute(retire)
+        self.db.execute("DELETE FROM blobs")
+
+        self.assertEqual(
+            self.db.execute("SELECT delivery_id, state FROM deliveries").fetchall(),
+            [("job", "Discarded")],
+        )
+
+    def test_upload_must_belong_to_a_recorded_attempt(self) -> None:
+        self.accept_delivery()
+        upload = (
+            "INSERT INTO delivery_uploads (upload_id, delivery_id, attempt) "
+            "VALUES (?, 'job', ?)"
+        )
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(upload, ("unknown", 1))
+
+        self.db.executemany(
+            "INSERT INTO delivery_attempts (delivery_id, attempt, worker_epoch, started_at_ms) "
+            "VALUES ('job', ?, 1, 0)",
+            [(1,), (2,)],
+        )
+        self.db.execute(upload, ("first", 1))
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(upload, ("second", 2))
+
+        self.db.execute("UPDATE delivery_uploads SET cleanup_at_ms=1")
+        self.db.execute(upload, ("second", 2))
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("DELETE FROM delivery_attempts WHERE attempt=1")
+
+        self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+    def test_pin_keeps_one_charge_after_the_online_mapping_is_removed(self) -> None:
+        self.db.executescript(
+            """
+            INSERT INTO blobs (blob_id, shard, write_kind, target_key, selector,
+                               state, byte_length, created_at_ms, gc_pending)
+            VALUES (zeroblob(16), 0, 'cache_fill', x'61', '', 'reserved', 8, 0, 1);
+            UPDATE blobs SET state='ready', block_digests=zeroblob(32), gc_pending=0;
+            INSERT INTO cache_entries (key, selector, blob_id, total_length, first_byte,
+                end_byte, etag, checksums_json, response_json, validated_epoch, last_used)
+            VALUES (x'61', '', zeroblob(16), 8, 0, 8, 'etag', '{}', '{}', 0, 1);
+            INSERT INTO cache_pins (key, blob_id, response_json)
+                SELECT key, blob_id, response_json FROM cache_entries;
+            DELETE FROM cache_entries;
+            """
+        )
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(
+                "UPDATE blobs SET state='deleting', gc_pending=1, block_digests=NULL"
+            )
+
+        self.assertEqual(
+            self.db.execute("SELECT key FROM local_objects").fetchall(), [(b"a",)]
+        )
+        self.assertEqual(
+            self.db.execute(
+                "SELECT resident_bytes, retired_bytes FROM cache_metadata"
+            ).fetchone(),
+            (8, 0),
+        )
+
+    def test_only_final_reclamation_releases_a_charge(self) -> None:
+        def reserve(length: int) -> None:
+            blob = new_identity()
+
+            self.db.execute(
+                "INSERT INTO blobs (blob_id, shard, write_kind, target_key, "
+                "selector, state, byte_length, created_at_ms, gc_pending) "
+                "VALUES (?, ?, 'cache_fill', ?, '', 'reserved', ?, 0, 1)",
+                (blob, blob[0], b"key", length),
+            )
+
+        def gauges() -> tuple[int, int, int]:
+            reserved, resident, retired = self.db.execute(
+                "SELECT reserved_bytes, resident_bytes, retired_bytes FROM cache_metadata"
+            ).fetchone()
+
+            return reserved, resident, retired
+
+        reserve(8)
+        self.assertEqual(gauges(), (8, 0, 0))
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            reserve(1)
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("DELETE FROM blobs")
+
+        publish = "UPDATE blobs SET state='ready', gc_pending=0, block_digests=?"
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(publish, (bytes(31),))
+
+        self.db.execute(publish, (bytes(32),))
+        self.assertEqual(gauges(), (0, 8, 0))
+
+        self.db.execute(
+            "UPDATE blobs SET state='deleting', gc_pending=1, block_digests=NULL"
+        )
+
+        self.assertEqual(gauges(), (0, 0, 8))
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            reserve(1)
+
+        self.db.execute("DELETE FROM blobs")
+        self.assertEqual(gauges(), (0, 0, 0))
+        reserve(8)
+
+
+class LocalSchemaTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.db = connect()
+        self.addCleanup(self.db.close)
+        self.db.executescript("BEGIN IMMEDIATE;\n" + LOCAL_DDL + "\nCOMMIT;")
 
         self.bucket_id = new_identity()
         self.owner_account_id = "123456789012"
@@ -201,15 +494,7 @@ class SchemaTests(unittest.TestCase):
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
     def test_schema_tables_constraints_and_field_order(self) -> None:
-        actual = tuple(
-            row[0]
-            for row in self.db.execute(
-                "SELECT name FROM sqlite_schema WHERE type='table' "
-                "AND name NOT LIKE 'sqlite_%' ORDER BY rowid"
-            )
-        )
-
-        self.assertEqual(actual, TABLES)
+        self.assertEqual(table_names(self.db), LOCAL_TABLES)
         table_info = {row[1]: row for row in self.db.execute("PRAGMA table_list")}
 
         self.assertEqual(
@@ -221,7 +506,7 @@ class SchemaTests(unittest.TestCase):
 
         column_count = 0
 
-        for table in TABLES:
+        for table in LOCAL_TABLES:
             with self.subTest(table=table):
                 self.assertEqual(table_info[table][5], 1, "STRICT required")
 
@@ -231,10 +516,12 @@ class SchemaTests(unittest.TestCase):
 
                 column_count += len(columns)
 
-                self.assertEqual(EXPECTED["tables"][table], columns)
+                self.assertEqual(LOCAL_EXPECTED["tables"][table], columns)
 
                 for foreign_key in self.db.execute(f"PRAGMA foreign_key_list({table})"):
-                    self.assertLess(TABLES.index(foreign_key[2]), TABLES.index(table))
+                    self.assertLess(
+                        LOCAL_TABLES.index(foreign_key[2]), LOCAL_TABLES.index(table)
+                    )
 
                     self.assertEqual(
                         (foreign_key[5], foreign_key[6]), ("RESTRICT", "RESTRICT")
@@ -242,22 +529,13 @@ class SchemaTests(unittest.TestCase):
 
         self.assertEqual(column_count, 121)
 
-        self.assertEqual(tuple(EXPECTED["tables"]), TABLES)
+        self.assertEqual(tuple(LOCAL_EXPECTED["tables"]), LOCAL_TABLES)
 
     def test_schema_matches_frozen_format(self) -> None:
-        definitions = self.db.execute(
-            "SELECT type, name, tbl_name, sql FROM sqlite_schema "
-            "WHERE name NOT GLOB 'sqlite_*' ORDER BY type, name"
-        ).fetchall()
-
-        encoded = json.dumps(
-            definitions, ensure_ascii=False, separators=(",", ":")
-        ).encode("utf-8")
-
         self.assertEqual(
-            hashlib.sha256(encoded).hexdigest(),
-            EXPECTED["schema_sha256"],
-            f"Storage format {EXPECTED['format_version']} changed; "
+            fingerprint(self.db),
+            LOCAL_EXPECTED["schema_sha256"],
+            f"Storage format {LOCAL_EXPECTED['format_version']} changed; "
             "preserve the released schema and register a migration",
         )
 
@@ -1424,7 +1702,7 @@ class SchemaTests(unittest.TestCase):
         self.db.execute("DELETE FROM blobs WHERE blob_id=?", (blob_id,))
         self.db.execute("PRAGMA foreign_keys=ON")
 
-        query = EXPECTED["listing_query"]
+        query = LOCAL_EXPECTED["listing_query"]
 
         rows = self.db.execute(
             query,
@@ -2145,39 +2423,6 @@ class SchemaTests(unittest.TestCase):
                 self.assertIn("SEARCH b USING INDEX", plan)
                 self.assertNotIn("AUTOMATIC", plan)
                 self.assertNotIn("TEMP B-TREE", plan)
-
-    def test_foreign_key_child_lookups_have_declared_indexes(self) -> None:
-        for table in TABLES:
-            columns = {
-                row[1]: row[2] for row in self.db.execute(f"PRAGMA table_info({table})")
-            }
-
-            keys: dict[int, list[str]] = {}
-
-            for key in self.db.execute(f"PRAGMA foreign_key_list({table})"):
-                keys.setdefault(key[0], []).append(key[3])
-
-            for fields in keys.values():
-                with self.subTest(table=table, fields=fields):
-                    predicate = " AND ".join(f"{field}=?" for field in fields)
-
-                    values = tuple(
-                        new_upload_id() if columns[field] == "TEXT" else new_identity()
-                        for field in fields
-                    )
-
-                    plan = " ".join(
-                        row[3]
-                        for row in self.db.execute(
-                            f"EXPLAIN QUERY PLAN SELECT 1 FROM {table} WHERE {predicate}",
-                            values,
-                        )
-                    )
-
-                    self.assertIn("SEARCH ", plan)
-                    self.assertNotIn("SCAN ", plan)
-                    self.assertNotIn("AUTOMATIC", plan)
-                    self.assertNotIn("TEMP B-TREE", plan)
 
     def test_wal_commit_witness_and_migration_visibility(self) -> None:
         with tempfile.TemporaryDirectory(prefix="mikrio-schema-") as directory:

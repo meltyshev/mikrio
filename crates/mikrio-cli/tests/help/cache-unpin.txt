@@ -1,0 +1,11 @@
+Release one protected snapshot
+
+Usage: mikrio cache unpin [OPTIONS] --key <KEY> <DIR>
+
+Arguments:
+  <DIR>  Managed store directory
+
+Options:
+      --json       Emit schema 1 JSON results and diagnostics
+      --key <KEY>  Literal object key
+  -h, --help       Print help

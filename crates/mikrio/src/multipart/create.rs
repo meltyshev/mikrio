@@ -273,6 +273,28 @@ impl CreateMultipartUploadOutput {
     }
 }
 
+impl CreateMultipartUploadInput {
+    fn into_core(self) -> Result<mikrio_core::multipart::CreateRequest, StorageError> {
+        let (bucket, key) = self.object.into_core();
+
+        let tags = self
+            .tags
+            .map(|tags| ObjectTags::new(tags.into_iter().map(|tag| (tag.key, tag.value))))
+            .transpose()
+            .map_err(StorageError::from_object)?;
+
+        Ok(mikrio_core::multipart::CreateRequest {
+            bucket,
+            key,
+            expected_owner: self.expected_bucket_owner,
+            representation: self.representation,
+            metadata: self.metadata,
+            tags,
+            checksum: self.checksum,
+        })
+    }
+}
+
 impl crate::Store {
     /// Durably initiate an upload without publishing an object.
     ///
@@ -282,30 +304,38 @@ impl crate::Store {
         &self,
         input: CreateMultipartUploadInput,
     ) -> Result<CreateMultipartUploadOutput, StorageError> {
-        let (bucket, key) = input.object.into_core();
-
-        let tags = input
-            .tags
-            .map(|tags| ObjectTags::new(tags.into_iter().map(|tag| (tag.key, tag.value))))
-            .transpose()
-            .map_err(StorageError::from_object)?;
-
         let output = self
             .connection
-            .create_multipart_upload(mikrio_core::multipart::CreateRequest {
-                bucket,
-                key,
-                expected_owner: input.expected_bucket_owner,
-                representation: input.representation,
-                metadata: input.metadata,
-                tags,
-                checksum: input.checksum,
-            })
+            .create_multipart_upload(input.into_core()?)
             .await
             .map_err(StorageError::from_operation)?;
 
         Ok(CreateMultipartUploadOutput {
             upload_id: output.upload_id.to_string(),
+            checksum_algorithm: ChecksumAlgorithm::from_core(output.checksum.algorithm()),
+            checksum_type: ChecksumType::from_core(output.checksum.checksum_type()),
+        })
+    }
+}
+
+#[cfg(feature = "s3")]
+impl crate::S3Store {
+    /// Initiate an upload in the bound write mode without publishing an object.
+    ///
+    /// # Errors
+    /// Reports owner, bucket, lifecycle and storage failures with mutation outcome.
+    pub async fn create_multipart_upload(
+        &self,
+        input: CreateMultipartUploadInput,
+    ) -> Result<CreateMultipartUploadOutput, StorageError> {
+        let output = self
+            .connection
+            .create_multipart_upload(input.into_core()?)
+            .await
+            .map_err(StorageError::from_s3_write)?;
+
+        Ok(CreateMultipartUploadOutput {
+            upload_id: output.upload_id,
             checksum_algorithm: ChecksumAlgorithm::from_core(output.checksum.algorithm()),
             checksum_type: ChecksumType::from_core(output.checksum.checksum_type()),
         })

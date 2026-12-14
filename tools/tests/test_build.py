@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -12,6 +13,7 @@ from typing import Any
 from unittest.mock import patch
 
 from tools import build
+from tools.artifacts import ROOT
 
 
 class WindowsExportTests(unittest.TestCase):
@@ -90,6 +92,36 @@ class WindowsExportTests(unittest.TestCase):
 
 
 class SourceArchiveTests(unittest.TestCase):
+    def test_sql_schema_bytes_survive_windows_checkout(self) -> None:
+        schemas = Path("crates/mikrio-core/sql")
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            shutil.copy2(ROOT / ".gitattributes", root)
+            shutil.copytree(ROOT / schemas, root / schemas)
+
+            subprocess.run(["git", "init", "--quiet"], cwd=root, check=True)
+            subprocess.run(
+                ["git", "-c", "core.autocrlf=false", "add", "."], cwd=root, check=True
+            )
+            subprocess.run(
+                [
+                    "git",
+                    "-c",
+                    "core.autocrlf=true",
+                    "checkout-index",
+                    "--all",
+                    "--prefix=checkout/",
+                ],
+                cwd=root,
+                check=True,
+            )
+
+            for path in (ROOT / schemas).glob("*.sql"):
+                with self.subTest(schema=path.name):
+                    checked_out = root / "checkout" / schemas / path.name
+                    self.assertEqual(checked_out.read_bytes(), path.read_bytes())
+
     def test_rust_packages_follow_local_build_and_inherited_dependencies(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
@@ -147,7 +179,7 @@ class SourceArchiveTests(unittest.TestCase):
             sources = {
                 "Cargo.toml": "[workspace]\n",
                 "packages/python/pyproject.toml": "[tool.maturin]\n",
-                "crates/core/old.sql": "old schema",
+                "crates/core/sql/old.sql": "old schema",
                 ".gitignore": "ignored.sql\n",
             }
 
@@ -157,13 +189,13 @@ class SourceArchiveTests(unittest.TestCase):
                 path.write_text(content, encoding="utf-8", newline="\n")
 
             subprocess.run(["git", "add", "."], cwd=root, check=True)
-            (root / "crates/core/old.sql").unlink()
+            (root / "crates/core/sql/old.sql").unlink()
 
-            (root / "crates/core/schema.sql").write_text(
+            (root / "crates/core/sql/local-1.sql").write_text(
                 "current schema", encoding="utf-8", newline="\n"
             )
 
-            (root / "crates/core/ignored.sql").write_text(
+            (root / "crates/core/sql/ignored.sql").write_text(
                 "build output", encoding="utf-8", newline="\n"
             )
 
@@ -183,13 +215,13 @@ class SourceArchiveTests(unittest.TestCase):
                 stage = Path(kwargs["cwd"])
 
                 self.assertEqual(
-                    (stage / "crates/core/schema.sql").read_text(encoding="utf-8"),
+                    (stage / "crates/core/sql/local-1.sql").read_text(encoding="utf-8"),
                     "current schema",
                 )
 
                 self.assertTrue((stage / "Cargo.toml").is_file())
-                self.assertFalse((stage / "crates/core/old.sql").exists())
-                self.assertFalse((stage / "crates/core/ignored.sql").exists())
+                self.assertFalse((stage / "crates/core/sql/old.sql").exists())
+                self.assertFalse((stage / "crates/core/sql/ignored.sql").exists())
                 self.assertFalse((stage / "notes.txt").exists())
                 staged = True
                 return subprocess.CompletedProcess(command, 0)

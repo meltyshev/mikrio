@@ -36,6 +36,12 @@ pub fn error(code: ErrorCode, outcome: Option<MutationOutcome>, cause: io::Error
 #[must_use]
 pub fn put(etag: String, mut checksums: BTreeMap<String, String>) -> PutObjectOutput {
     PutObjectOutput {
+        #[cfg(feature = "s3")]
+        delivery: None,
+        #[cfg(feature = "s3")]
+        version_id: None,
+        #[cfg(feature = "s3")]
+        checksum_type: None,
         etag,
         checksum_crc32: checksums.remove("CRC32"),
         checksum_crc32c: checksums.remove("CRC32C"),
@@ -121,6 +127,33 @@ pub fn get(details: ReadFacts, reader: BodySource) -> GetObjectOutput {
             body: ReadBody::new(source),
         },
     }
+}
+
+/// Move an SDK response into a host-owned cursor. HEAD carries no body
+/// even when its Content-Length describes the selected object.
+///
+/// # Errors
+/// Rejects a buffered response whose size cannot be represented as a byte count.
+#[cfg(all(feature = "s3", feature = "http"))]
+pub fn s3_body(response: &mut mikrio_http::Response) -> io::Result<(ObjectBody, u64)> {
+    if let Some((body, length)) = response.body.take() {
+        return Ok((ObjectBody { body }, length));
+    }
+
+    let bytes = std::mem::take(&mut response.bytes);
+    let remaining = u64::try_from(bytes.len()).map_err(io::Error::other)?;
+
+    let source = Response {
+        reader: Some(bytes.into()),
+        remaining,
+    };
+
+    Ok((
+        ObjectBody {
+            body: ReadBody::new(source),
+        },
+        remaining,
+    ))
 }
 
 struct Response {

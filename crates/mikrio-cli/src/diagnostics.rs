@@ -83,10 +83,17 @@ impl Visit for Diagnostic {
         match (field.name(), value) {
             ("work", "metadata") => self.work = Some("metadata"),
             ("work", "cleanup") => self.work = Some("cleanup"),
+            ("work", "put_object") => self.work = Some("put_object"),
+            ("work", "delete_object") => self.work = Some("delete_object"),
+            ("work", "create_multipart_upload") => self.work = Some("create_multipart_upload"),
+            ("work", "upload_part") => self.work = Some("upload_part"),
+            ("work", "complete_multipart_upload") => self.work = Some("complete_multipart_upload"),
+            ("work", "abort_multipart_upload") => self.work = Some("abort_multipart_upload"),
             ("failure", "corruption") => self.failure = Some("corruption"),
             ("failure", "permission") => self.failure = Some("permission"),
             ("failure", "capacity") => self.failure = Some("capacity"),
             ("failure", "io") => self.failure = Some("io"),
+            ("failure", "unknown_outcome") => self.failure = Some("unknown_outcome"),
             _ => {}
         }
     }
@@ -192,6 +199,14 @@ mod tests {
         let unknown = diagnostics.pending().expect("unknown warning");
         assert_eq!(unknown.level(), "error");
         assert!(!unknown.message().contains("canary"));
+
+        tracing::dispatcher::with_default(&dispatch, || {
+            tracing::warn!(target: "mikrio", work = "put_object", failure = Some("unknown_outcome"), private = ?Private);
+        });
+
+        let uncertain = diagnostics.pending().expect("uncertain mutation");
+        assert_eq!(uncertain.work, Some("put_object"));
+        assert_eq!(uncertain.failure, Some("unknown_outcome"));
         diagnostics.close();
 
         tracing::dispatcher::with_default(&dispatch, || {

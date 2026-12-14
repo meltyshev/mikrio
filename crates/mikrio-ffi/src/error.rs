@@ -11,7 +11,15 @@ pub(crate) struct Error {
     pub message: String,
     pub cause: Option<String>,
     pub outcome: Option<MutationOutcome>,
+    pub remote: Option<Box<Remote>>,
     pub partial_result: Option<mikrio::DeleteObjectsProgress>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Remote {
+    pub status: u16,
+    pub code: Option<String>,
+    pub request_id: Option<String>,
 }
 
 impl Error {
@@ -21,6 +29,7 @@ impl Error {
             message: bounded(message),
             cause: None,
             outcome: None,
+            remote: None,
             partial_result: None,
         }
     }
@@ -43,6 +52,13 @@ impl From<&mikrio::StorageError> for Error {
             message: bounded(&error.to_string()),
             cause: error.source().map(|cause| bounded(&cause.to_string())),
             outcome: error.mutation_outcome().copied(),
+            remote: error.remote_status().map(|status| {
+                Box::new(Remote {
+                    status,
+                    code: error.remote_code().map(bounded),
+                    request_id: error.request_id().map(bounded),
+                })
+            }),
             partial_result: error.partial_result().cloned(),
         }
     }

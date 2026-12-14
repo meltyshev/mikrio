@@ -461,8 +461,8 @@ pub struct MultipartUploadSummary {
     key: String,
     upload_id: String,
     initiated: Timestamp,
-    checksum_algorithm: ChecksumAlgorithm,
-    checksum_type: ChecksumType,
+    checksum_algorithm: Option<ChecksumAlgorithm>,
+    checksum_type: Option<ChecksumType>,
 }
 
 impl MultipartUploadSummary {
@@ -484,15 +484,15 @@ impl MultipartUploadSummary {
         self.initiated
     }
 
-    /// Immutable algorithm.
+    /// The upload's algorithm, if reported by S3. Always present for local uploads.
     #[must_use]
-    pub const fn checksum_algorithm(&self) -> ChecksumAlgorithm {
+    pub const fn checksum_algorithm(&self) -> Option<ChecksumAlgorithm> {
         self.checksum_algorithm
     }
 
-    /// Immutable checksum type.
+    /// The upload's checksum type, if reported by S3. Always present for local uploads.
     #[must_use]
-    pub const fn checksum_type(&self) -> ChecksumType {
+    pub const fn checksum_type(&self) -> Option<ChecksumType> {
         self.checksum_type
     }
 }
@@ -548,7 +548,7 @@ impl crate::Store {
         input: AbortMultipartUploadInput,
     ) -> Result<AbortMultipartUploadOutput, StorageError> {
         self.connection
-            .abort_multipart_upload(input.upload.into_core())
+            .abort_multipart_upload(input.upload.into_core()?)
             .await
             .map_err(StorageError::from_operation)?;
 
@@ -563,30 +563,18 @@ impl crate::Store {
         let page = self
             .connection
             .list_parts(mikrio_core::multipart::ListPartsRequest {
-                upload: input.upload.into_core(),
+                upload: input.upload.into_core()?,
                 part_number_marker: input.part_number_marker,
                 max_parts: input.max_parts,
             })
             .await
             .map_err(StorageError::from_operation)?;
 
-        Ok(ListPartsOutput {
-            parts: page
-                .parts
-                .into_iter()
-                .map(|part| PartSummary {
-                    part_number: part.part_number.get(),
-                    size: part.size.get(),
-                    etag: part.etag,
-                    last_modified: Timestamp::from_core(part.last_modified),
-                    checksum_algorithm: ChecksumAlgorithm::from_core(part.checksum.algorithm()),
-                    checksum: part.checksum.encode(),
-                })
-                .collect(),
-            next_part_number_marker: page.next_part_number_marker,
-            checksum_algorithm: ChecksumAlgorithm::from_core(page.checksum.algorithm()),
-            checksum_type: ChecksumType::from_core(page.checksum.checksum_type()),
-        })
+        Ok(ListPartsOutput::new(
+            page.parts,
+            page.next_part_number_marker,
+            page.checksum,
+        ))
     }
 
     /// Read a live upload namespace page using paired lexical markers.
@@ -623,8 +611,124 @@ impl crate::Store {
                     key: upload.key,
                     initiated: Timestamp::from_core(upload.upload_id.initiated_at()),
                     upload_id: upload.upload_id.to_string(),
-                    checksum_algorithm: ChecksumAlgorithm::from_core(upload.checksum.algorithm()),
-                    checksum_type: ChecksumType::from_core(upload.checksum.checksum_type()),
+                    checksum_algorithm: Some(ChecksumAlgorithm::from_core(
+                        upload.checksum.algorithm(),
+                    )),
+                    checksum_type: Some(ChecksumType::from_core(upload.checksum.checksum_type())),
+                })
+                .collect(),
+            common_prefixes: page
+                .common_prefixes
+                .into_iter()
+                .map(crate::CommonPrefix::new)
+                .collect(),
+            next_key_marker,
+            next_upload_id_marker,
+        })
+    }
+}
+
+impl ListPartsOutput {
+    fn new(
+        parts: Vec<mikrio_core::multipart::ListedPart>,
+        next_part_number_marker: Option<u32>,
+        checksum: mikrio_core::multipart::MultipartChecksum,
+    ) -> Self {
+        Self {
+            parts: parts
+                .into_iter()
+                .map(|part| PartSummary {
+                    part_number: part.part_number.get(),
+                    size: part.size.get(),
+                    etag: part.etag,
+                    last_modified: Timestamp::from_core(part.last_modified),
+                    checksum_algorithm: ChecksumAlgorithm::from_core(part.checksum.algorithm()),
+                    checksum: part.checksum.encode(),
+                })
+                .collect(),
+            next_part_number_marker,
+            checksum_algorithm: ChecksumAlgorithm::from_core(checksum.algorithm()),
+            checksum_type: ChecksumType::from_core(checksum.checksum_type()),
+        }
+    }
+}
+
+#[cfg(feature = "s3")]
+impl crate::S3Store {
+    /// Fence an upload against further publication and retire its parts.
+    ///
+    /// # Errors
+    /// Reports missing uploads, authority, state and storage failures with mutation outcome.
+    pub async fn abort_multipart_upload(
+        &self,
+        input: AbortMultipartUploadInput,
+    ) -> Result<AbortMultipartUploadOutput, StorageError> {
+        self.connection
+            .abort_multipart_upload(input.upload.into_origin())
+            .await
+            .map_err(StorageError::from_s3_write)?;
+
+        Ok(AbortMultipartUploadOutput)
+    }
+
+    /// Read one committed-part snapshot without opening payload files.
+    ///
+    /// # Errors
+    /// Reports missing uploads, authority, lifecycle and storage failures.
+    pub async fn list_parts(&self, input: ListPartsInput) -> Result<ListPartsOutput, StorageError> {
+        let page = self
+            .connection
+            .list_parts(mikrio_core::multipart::ListPartsRequest {
+                upload: input.upload.into_origin(),
+                part_number_marker: input.part_number_marker,
+                max_parts: input.max_parts,
+            })
+            .await
+            .map_err(StorageError::from_s3)?;
+
+        Ok(ListPartsOutput::new(
+            page.parts,
+            page.next_part_number_marker,
+            page.checksum,
+        ))
+    }
+
+    /// Read a live upload namespace page using paired lexical markers.
+    ///
+    /// # Errors
+    /// Reports invalid filters, missing buckets, authority and storage failures.
+    pub async fn list_multipart_uploads(
+        &self,
+        input: ListMultipartUploadsInput,
+    ) -> Result<ListMultipartUploadsOutput, StorageError> {
+        let page = self
+            .connection
+            .list_multipart_uploads(mikrio_core::multipart::ListUploadsRequest {
+                bucket: input.bucket,
+                expected_owner: input.expected_bucket_owner,
+                prefix: input.prefix,
+                delimiter: input.delimiter,
+                key_marker: input.key_marker,
+                upload_id_marker: input.upload_id_marker,
+                max_uploads: input.max_uploads,
+            })
+            .await
+            .map_err(StorageError::from_s3)?;
+
+        let (next_key_marker, next_upload_id_marker) = page
+            .next_marker
+            .map_or((None, None), |marker| (Some(marker.key), marker.upload_id));
+
+        Ok(ListMultipartUploadsOutput {
+            uploads: page
+                .uploads
+                .into_iter()
+                .map(|upload| MultipartUploadSummary {
+                    key: upload.key,
+                    initiated: Timestamp::from_core(upload.initiated),
+                    upload_id: upload.upload_id,
+                    checksum_algorithm: upload.checksum_algorithm.map(ChecksumAlgorithm::from_core),
+                    checksum_type: upload.checksum_type.map(ChecksumType::from_core),
                 })
                 .collect(),
             common_prefixes: page

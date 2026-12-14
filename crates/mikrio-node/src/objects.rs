@@ -1,11 +1,13 @@
 //! Basic operations translate owned values and execute on the managed runtime.
 
-use mikrio_embed::body::split_get;
+use mikrio_embed::body::{Body, split_get};
 use napi::bindgen_prelude::{PromiseRaw, Utf16String};
 use napi::{Env, Result};
 use napi_derive::napi;
 
 use crate::body::NativeBody;
+use crate::listing::{NativeListObjectsInput, NativeListObjectsOutput};
+use crate::s3::NativeS3Store;
 use crate::upload::NativeUpload;
 use crate::values::{
     NativeBucketInput, NativeDeleteInput, NativePutInput, NativePutOutput, NativeReadInput,
@@ -53,38 +55,6 @@ impl NativeStore {
             true,
             async move { store.create_bucket(input).await },
             |_, _| Ok(()),
-        )
-    }
-
-    /// Inspect a bucket from one native snapshot.
-    ///
-    /// # Errors
-    /// Returns namespace, assertion and native read failures.
-    #[napi(catch_unwind)]
-    pub fn head_bucket<'env>(
-        &self,
-        env: &'env Env,
-        input: NativeBucketInput,
-        cancellation: &NativeCancellation,
-    ) -> Result<PromiseRaw<'env, String>> {
-        let mut builder = mikrio::HeadBucketInput::builder(try_to_string(*env, &input.bucket)?);
-
-        if let Some(owner) = input.expected_bucket_owner {
-            builder = builder.expected_bucket_owner(try_to_string(*env, &owner)?);
-        }
-
-        let input = builder
-            .build()
-            .map_err(|error| native_error(*env, &error))?;
-
-        let store = self.store.clone();
-
-        dispatch(
-            env,
-            cancellation,
-            false,
-            async move { store.head_bucket(input).await },
-            |_, output| Ok(output.bucket_region().to_owned()),
         )
     }
 
@@ -155,34 +125,6 @@ impl NativeStore {
         )
     }
 
-    /// Stream through native verification and durable publication, without replay.
-    ///
-    /// # Errors
-    /// Returns validation, source, integrity, condition and mutation outcomes.
-    #[napi(catch_unwind)]
-    pub fn put_object<'env>(
-        &self,
-        env: &'env Env,
-        input: NativePutInput,
-        upload: &NativeUpload,
-        cancellation: &NativeCancellation,
-    ) -> Result<PromiseRaw<'env, NativePutOutput>> {
-        let input = upload
-            .take_source(*env)
-            .and_then(|source| input.try_into_input(*env, source))
-            .map_err(|error| with_outcome(*env, error, "NotCommitted"))?;
-
-        let store = self.store.clone();
-
-        dispatch(
-            env,
-            cancellation,
-            true,
-            async move { store.put_object(input).await },
-            |_, output| Ok(output.into()),
-        )
-    }
-
     /// Select a protected body and coherent detached facts.
     ///
     /// # Errors
@@ -213,29 +155,6 @@ impl NativeStore {
         )
     }
 
-    /// Read coherent metadata without opening a payload file.
-    ///
-    /// # Errors
-    /// Returns condition, namespace, assertion and native selection failures.
-    #[napi(catch_unwind)]
-    pub fn head_object<'env>(
-        &self,
-        env: &'env Env,
-        input: NativeReadInput,
-        cancellation: &NativeCancellation,
-    ) -> Result<PromiseRaw<'env, NativeReadOutput>> {
-        let input = mikrio::embedding::into_head_input(input.try_into_input(*env)?);
-        let store = self.store.clone();
-
-        dispatch(
-            env,
-            cancellation,
-            false,
-            async move { store.head_object(input).await },
-            |_, output| Ok(NativeReadOutput::from(&output)),
-        )
-    }
-
     /// Delete atomically under the requested entity-tag condition.
     ///
     /// # Errors
@@ -247,24 +166,7 @@ impl NativeStore {
         input: NativeDeleteInput,
         cancellation: &NativeCancellation,
     ) -> Result<PromiseRaw<'env, ()>> {
-        let input = (|| {
-            let mut builder = mikrio::DeleteObjectInput::builder(
-                try_to_string(*env, &input.bucket)?,
-                try_to_string(*env, &input.key)?,
-            );
-
-            if let Some(owner) = input.expected_bucket_owner {
-                builder = builder.expected_bucket_owner(try_to_string(*env, &owner)?);
-            }
-
-            if let Some(value) = input.if_match {
-                builder = builder.if_match(try_to_string(*env, &value)?);
-            }
-
-            builder.build().map_err(|error| native_error(*env, &error))
-        })()
-        .map_err(|error| with_outcome(*env, error, "NotCommitted"))?;
-
+        let input = delete_input(*env, input)?;
         let store = self.store.clone();
 
         dispatch(
@@ -273,6 +175,193 @@ impl NativeStore {
             true,
             async move { store.delete_object(input).await },
             |_, _| Ok(()),
+        )
+    }
+}
+
+macro_rules! object_methods {
+    ($store:ident) => {
+        #[napi]
+        impl $store {
+            /// Check access and return the bucket region.
+            ///
+            /// # Errors
+            /// Returns namespace, assertion and native read failures.
+            #[napi(catch_unwind)]
+            pub fn head_bucket<'env>(
+                &self,
+                env: &'env Env,
+                input: NativeBucketInput,
+                cancellation: &NativeCancellation,
+            ) -> Result<PromiseRaw<'env, String>> {
+                let input = input.try_into_head_input(*env)?;
+                let store = self.store.clone();
+
+                dispatch(
+                    env,
+                    cancellation,
+                    false,
+                    async move { store.head_bucket(input).await },
+                    |_, output| Ok(output.bucket_region().to_owned()),
+                )
+            }
+
+            /// Read a detached page with shared semantic and current namespace checks.
+            ///
+            /// # Errors
+            /// Preserves host/semantic input, scope, lifecycle and storage failures.
+            #[napi(catch_unwind)]
+            pub fn list_objects_v2<'env>(
+                &self,
+                env: &'env Env,
+                input: NativeListObjectsInput,
+                cancellation: &NativeCancellation,
+            ) -> Result<PromiseRaw<'env, NativeListObjectsOutput>> {
+                let input = input.try_into_input(*env)?;
+                let store = self.store.clone();
+
+                dispatch(
+                    env,
+                    cancellation,
+                    false,
+                    async move { store.list_objects_v2(input).await },
+                    |_, output| Ok(NativeListObjectsOutput::from(&output)),
+                )
+            }
+
+            /// Read object metadata without returning a body.
+            ///
+            /// # Errors
+            /// Returns condition, namespace, assertion and native selection failures.
+            #[napi(catch_unwind)]
+            pub fn head_object<'env>(
+                &self,
+                env: &'env Env,
+                input: NativeReadInput,
+                cancellation: &NativeCancellation,
+            ) -> Result<PromiseRaw<'env, NativeReadOutput>> {
+                let input = mikrio::embedding::into_head_input(input.try_into_input(*env)?);
+                let store = self.store.clone();
+
+                dispatch(
+                    env,
+                    cancellation,
+                    false,
+                    async move { store.head_object(input).await },
+                    |_, output| Ok(NativeReadOutput::from(&output)),
+                )
+            }
+
+            /// Stream the source once and return the write acknowledgment.
+            ///
+            /// # Errors
+            /// Returns validation, source, integrity, condition and mutation outcomes.
+            #[napi(catch_unwind)]
+            pub fn put_object<'env>(
+                &self,
+                env: &'env Env,
+                input: NativePutInput,
+                upload: &NativeUpload,
+                cancellation: &NativeCancellation,
+            ) -> Result<PromiseRaw<'env, NativePutOutput>> {
+                let input = upload
+                    .take_source(*env)
+                    .and_then(|source| input.try_into_input(*env, source))
+                    .map_err(|error| with_outcome(*env, error, "NotCommitted"))?;
+
+                let store = self.store.clone();
+
+                dispatch(
+                    env,
+                    cancellation,
+                    true,
+                    async move { store.put_object(input).await },
+                    |_, output| Ok(output.into()),
+                )
+            }
+        }
+    };
+}
+
+object_methods!(NativeStore);
+object_methods!(NativeS3Store);
+
+fn delete_input(env: Env, input: NativeDeleteInput) -> Result<mikrio::DeleteObjectInput> {
+    (|| {
+        let mut builder = mikrio::DeleteObjectInput::builder(
+            try_to_string(env, &input.bucket)?,
+            try_to_string(env, &input.key)?,
+        );
+
+        if let Some(owner) = input.expected_bucket_owner {
+            builder = builder.expected_bucket_owner(try_to_string(env, &owner)?);
+        }
+
+        if let Some(value) = input.if_match {
+            builder = builder.if_match(try_to_string(env, &value)?);
+        }
+
+        builder.build().map_err(|error| native_error(env, &error))
+    })()
+    .map_err(|error| with_outcome(env, error, "NotCommitted"))
+}
+
+#[napi(object, object_from_js = false)]
+pub struct NativeS3DeleteOutput {
+    pub version_id: Option<String>,
+    pub delete_marker: Option<bool>,
+}
+
+#[napi]
+impl NativeS3Store {
+    #[napi(catch_unwind)]
+    pub fn get_object<'env>(
+        &self,
+        env: &'env Env,
+        input: NativeReadInput,
+        cancellation: &NativeCancellation,
+    ) -> Result<PromiseRaw<'env, NativeGetOutput>> {
+        let input = input.try_into_input(*env)?;
+        let store = self.store.clone();
+
+        dispatch(
+            env,
+            cancellation,
+            false,
+            async move {
+                let (facts, body) = mikrio::embedding::split_s3_get(store.get_object(input).await?);
+                let body = Body::new(body, facts.content_length());
+
+                Ok(NativeGetOutput {
+                    facts: NativeReadOutput::from(&facts),
+                    body: NativeBody { body },
+                })
+            },
+            |_, output| Ok(output),
+        )
+    }
+
+    #[napi(catch_unwind)]
+    pub fn delete_object<'env>(
+        &self,
+        env: &'env Env,
+        input: NativeDeleteInput,
+        cancellation: &NativeCancellation,
+    ) -> Result<PromiseRaw<'env, NativeS3DeleteOutput>> {
+        let input = delete_input(*env, input)?;
+        let store = self.store.clone();
+
+        dispatch(
+            env,
+            cancellation,
+            true,
+            async move { store.delete_object(input).await },
+            |_, output| {
+                Ok(NativeS3DeleteOutput {
+                    version_id: output.version_id().map(str::to_owned),
+                    delete_marker: output.delete_marker(),
+                })
+            },
         )
     }
 }

@@ -36,8 +36,8 @@ pub use operation::{PutRequest, ReadRequest, StoredObject};
 mod tests;
 
 const KEY_MAX_BYTES: usize = 1024;
-const METADATA_MAX_BYTES: usize = 2048;
-const METADATA_MAX_ENTRIES: usize = 64;
+pub(crate) const METADATA_MAX_BYTES: usize = 2048;
+pub(crate) const METADATA_MAX_ENTRIES: usize = 64;
 
 /// Maximum decoded payload of one PUT, independent of multipart object size.
 pub const PUT_MAX_BYTES: u64 = 5 * 1024 * 1024 * 1024;

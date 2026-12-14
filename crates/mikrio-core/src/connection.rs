@@ -33,6 +33,8 @@ mod listing;
 mod maintenance;
 mod multipart;
 mod objects;
+#[cfg(feature = "s3")]
+pub mod s3;
 mod tags;
 
 #[cfg(feature = "testing")]
@@ -354,7 +356,10 @@ enum Command {
     DeleteBatch(deletion::Command),
     Tags(tags::Command),
     Maintenance(maintenance::Command),
+    #[cfg(feature = "s3")]
+    Cache(s3::Command),
     Open {
+        target: crate::initialize::Target,
         state: Arc<State>,
         region: Option<String>,
         mode: crate::OpenMode,
@@ -456,6 +461,7 @@ impl Connection {
             directory,
             region,
             mode,
+            crate::initialize::Target::Local(&crate::metadata::migration::LOCAL_REGISTRY),
             #[cfg(feature = "testing")]
             None,
         )
@@ -466,6 +472,7 @@ impl Connection {
         directory: PathBuf,
         region: Option<String>,
         mode: crate::OpenMode,
+        target: crate::initialize::Target,
         #[cfg(feature = "testing")] mut fixture: Option<&mut FixtureDirectory>,
     ) -> Result<Self, ConnectionError> {
         // Capture process cwd before yielding to queue admission or native work.
@@ -527,6 +534,7 @@ impl Connection {
             let (reply, response) = oneshot::channel();
 
             let command = Command::Open {
+                target: target.clone(),
                 state: Arc::clone(&state),
                 region: region.clone(),
                 mode,
@@ -552,7 +560,7 @@ impl Connection {
                         .map_err(|_| shutdown("poisoned maintenance registry"))?
                         .push(Arc::downgrade(&state));
 
-                    shared.start_maintenance(info.directory.clone())?;
+                    shared.start_maintenance(info.directory.clone(), target.registry().is_s3)?;
                     shared.wake_maintenance.notify_one();
 
                     return Ok(Self {
@@ -834,7 +842,7 @@ impl Context {
         Ok(context)
     }
 
-    fn start_maintenance(self: &Arc<Self>, path: PathBuf) -> Result<(), ConnectionError> {
+    fn start_maintenance(self: &Arc<Self>, path: PathBuf, s3: bool) -> Result<(), ConnectionError> {
         let mut task = self
             .maintenance
             .lock()
@@ -844,6 +852,7 @@ impl Context {
             *task = Some(tokio::spawn(maintenance::schedule(
                 Arc::downgrade(self),
                 path,
+                s3,
                 self.terminal.clone(),
                 Arc::clone(&self.wake_maintenance),
             )));
@@ -925,7 +934,10 @@ fn run_worker(
             Command::DeleteBatch(command) => deletion::run(command, store.as_mut()),
             Command::Tags(command) => tags::run(command, store.as_mut()),
             Command::Maintenance(command) => maintenance::run(command, store.as_mut()),
+            #[cfg(feature = "s3")]
+            Command::Cache(work) => work(store.as_mut().map(OpenedStore::database_mut)),
             Command::Open {
+                target,
                 state,
                 region,
                 mode,
@@ -936,7 +948,8 @@ fn run_worker(
                     .open_attempts
                     .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
 
-                let result = open_connection(&mut store, path, identity, region.as_deref(), mode);
+                let result =
+                    open_connection(&mut store, path, identity, region.as_deref(), mode, &target);
 
                 #[cfg(all(test, feature = "testing"))]
                 let failed_open = test_hooks
@@ -1053,6 +1066,7 @@ fn open_connection(
     identity: DirectoryIdentity,
     region: Option<&str>,
     mode: crate::OpenMode,
+    target: &crate::initialize::Target,
 ) -> Result<ConnectionInfo, ConnectionError> {
     if GuardManager::open(path)
         .map_err(OpenError::from)?
@@ -1063,12 +1077,15 @@ fn open_connection(
     }
 
     if store.is_none() {
-        *store = Some(OpenedStore::open_with_mode(path, region, mode)?);
+        *store = Some(OpenedStore::open_target(path, region, mode, target)?);
     }
 
     let native = store
         .as_ref()
         .ok_or_else(|| OpenError::new(OpenFailure::IoError))?;
+
+    #[cfg(feature = "s3")]
+    target.check_store(native.record())?;
 
     native.recheck(region)?;
 

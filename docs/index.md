@@ -2,8 +2,8 @@
 template: splash
 hero: {}
 description:
-  Store objects in a directory on your own machine. Open it from your
-  application or start a local S3 endpoint for an AWS SDK.
+  Store objects on your own machine, run a local S3 endpoint, or work offline
+  with an existing S3 bucket.
 ---
 
 # Embedded object storage
@@ -24,6 +24,12 @@ Both clients use the same data as the native APIs.
 To check how your client handles a rejected upload or a lost reply,
 [test S3 failures locally](guides/testing.md).
 
+## Work with an existing S3 bucket
+
+- [Cache an object with boto3](guides/s3-cache.md) and pin it for offline use.
+- [Queue an upload offline in Node.js](guides/offline-upload.md) and deliver it
+  when you reconnect.
+
 ## Work with files
 
 - [Upload a browser file with a presigned URL](guides/browser-upload.md).
@@ -34,8 +40,9 @@ To check how your client handles a rejected upload or a lost reply,
 ## Run a store
 
 Keep the managed directory on a local filesystem. Several processes on one host
-can open it. Clients on other machines can connect through HTTP. For deployment,
-see [application credentials, HTTPS, and offline backups](operations.md).
+can open it. Clients on other machines can connect to a local `Store` through
+HTTP. For deployment, see
+[application credentials, HTTPS, and offline backups](operations.md).
 
 Check the [supported S3 operations](compatibility.md) before connecting an
 existing application. The [API guide](api.md) covers resource ownership,

@@ -54,7 +54,7 @@ fn cancellation_at_spawn_reaps_the_child_and_preserves_the_parent_environment() 
 
         configure(&mut command, &fixture.connection());
         shutdown.request();
-        let work = run_child(command, &mut shutdown);
+        let work = child::run(command, &mut shutdown, std::future::pending());
         let result = tokio::time::timeout(Duration::from_secs(10), work).await;
         fixture.close().await?;
         assert_ne!(result??, 0);

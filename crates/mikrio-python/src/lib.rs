@@ -18,6 +18,7 @@ mod body;
 mod cors;
 mod deletion;
 mod diagnostics;
+mod inputs;
 mod lifecycle;
 mod listener;
 mod listing;
@@ -26,6 +27,7 @@ mod object_attributes;
 mod object_tagging;
 mod outputs;
 mod runtime;
+mod s3;
 mod testing;
 mod upload;
 mod values;
@@ -81,23 +83,7 @@ impl Store {
         create_if_missing: bool,
     ) -> PyResult<Self> {
         check_process().map_err(|error| host_error(&error))?;
-        let directory = py.import("os")?.getattr("fspath")?.call1((directory,))?;
-
-        let directory = directory
-            .cast::<PyString>()
-            .map_err(|_| PyTypeError::new_err("directory must be str or os.PathLike[str]"))?;
-
-        let directory = directory
-            .to_str()
-            .map_err(|_| {
-                storage_error(
-                    py,
-                    "InvalidArgument",
-                    "directory must be representable as UTF-8",
-                )
-            })?
-            .to_owned();
-
+        let directory = directory_path(py, directory)?;
         let mut options = OpenOptions::new(directory).create_if_missing(create_if_missing);
 
         if let Some(region) = region {
@@ -172,7 +158,11 @@ impl Store {
         public_endpoint: Option<&Bound<'_, PyString>>,
         credentials: Option<&listener::Credentials>,
     ) -> PyResult<listener::Server> {
-        listener::listen(self, py, host, port, public_endpoint, credentials)
+        let owner = self.owner()?;
+        let options = listener::options(py, host, port, public_endpoint, credentials)?;
+        let server = owner.call(py, |store| async move { store.listen(options).await })?;
+
+        Ok(listener::server(server, Arc::clone(&owner.runtime)))
     }
 
     /// Settle this connection's work and close its listeners and bodies.
@@ -1139,53 +1129,29 @@ impl Store {
     }
 
     #[pyo3(signature = (*, bucket, expected_bucket_owner=None, prefix=None, delimiter=None, max_keys=None, continuation_token=None, start_after=None))]
-    fn list_objects_v2(
+    fn list_objects_v2<'py>(
         &self,
-        py: Python<'_>,
-        bucket: &Bound<'_, PyString>,
-        expected_bucket_owner: Option<&Bound<'_, PyString>>,
-        prefix: Option<&Bound<'_, PyString>>,
-        delimiter: Option<&Bound<'_, PyString>>,
-        max_keys: Option<&Bound<'_, PyAny>>,
-        continuation_token: Option<&Bound<'_, PyString>>,
-        start_after: Option<&Bound<'_, PyString>>,
+        py: Python<'py>,
+        bucket: &Bound<'py, PyString>,
+        expected_bucket_owner: Option<&Bound<'py, PyString>>,
+        prefix: Option<&Bound<'py, PyString>>,
+        delimiter: Option<&Bound<'py, PyString>>,
+        max_keys: Option<&Bound<'py, PyAny>>,
+        continuation_token: Option<&Bound<'py, PyString>>,
+        start_after: Option<&Bound<'py, PyString>>,
     ) -> PyResult<listing::ListObjectsV2Output> {
         let owner = self.owner()?;
-        let mut builder = mikrio::ListObjectsV2Input::builder(values::string(bucket)?);
 
-        if let Some(value) = expected_bucket_owner {
-            builder = builder.expected_bucket_owner(values::string(value)?);
+        let input = inputs::ListObjectsInput {
+            bucket,
+            expected_bucket_owner,
+            prefix,
+            delimiter,
+            max_keys,
+            continuation_token,
+            start_after,
         }
-
-        if let Some(value) = prefix {
-            builder = builder.prefix(values::string(value)?);
-        }
-
-        if let Some(value) = delimiter {
-            builder = builder.delimiter(values::string(value)?);
-        }
-
-        if let Some(value) = start_after {
-            builder = builder.start_after(values::string(value)?);
-        }
-
-        if let Some(value) = continuation_token {
-            builder = builder.continuation_token(values::string(value)?);
-        }
-
-        if let Some(value) = max_keys {
-            let value = u32::try_from(values::integer(value)?).map_err(|_| {
-                storage_error(
-                    py,
-                    "InvalidArgument",
-                    "page size is outside the supported range",
-                )
-            })?;
-
-            builder = builder.max_keys(value);
-        }
-
-        let input = builder.build().map_err(|error| native_error(py, &error))?;
+        .try_into_input()?;
 
         let output = owner.call(
             py,
@@ -1222,13 +1188,7 @@ impl Store {
         expected_bucket_owner: Option<&Bound<'_, PyString>>,
     ) -> PyResult<outputs::HeadBucketOutput> {
         let owner = self.owner()?;
-        let mut builder = mikrio::HeadBucketInput::builder(values::string(bucket)?);
-
-        if let Some(account) = expected_bucket_owner {
-            builder = builder.expected_bucket_owner(values::string(account)?);
-        }
-
-        let input = builder.build().map_err(|error| native_error(py, &error))?;
+        let input = inputs::head_bucket(bucket, expected_bucket_owner)?;
 
         let output = owner.call(py, |store| async move { store.head_bucket(input).await })?;
 
@@ -1436,58 +1396,22 @@ impl Store {
     ) -> PyResult<multipart::CreateMultipartUploadOutput> {
         let owner = self.owner()?;
 
-        let input = (|| {
-            let mut builder = mikrio::CreateMultipartUploadInput::builder(
-                values::string(bucket)?,
-                values::string(key)?,
-            );
-
-            if let Some(value) = expected_bucket_owner {
-                builder = builder.expected_bucket_owner(values::string(value)?);
-            }
-
-            if let Some(value) = content_type {
-                builder = builder.content_type(values::string(value)?);
-            }
-
-            if let Some(value) = content_encoding {
-                builder = builder.content_encoding(values::string(value)?);
-            }
-
-            if let Some(value) = content_disposition {
-                builder = builder.content_disposition(values::string(value)?);
-            }
-
-            if let Some(value) = content_language {
-                builder = builder.content_language(values::string(value)?);
-            }
-
-            if let Some(value) = cache_control {
-                builder = builder.cache_control(values::string(value)?);
-            }
-
-            if let Some(value) = expires {
-                builder = builder.expires(values::timestamp(value)?);
-            }
-
-            if let Some(value) = metadata {
-                builder = builder.metadata(values::metadata(value.as_any())?);
-            }
-
-            if let Some(value) = tags {
-                builder = builder.tags(values::tags(value)?);
-            }
-
-            if let Some(value) = checksum_algorithm {
-                builder = builder.checksum_algorithm(values::checksum_algorithm(value)?);
-            }
-
-            if let Some(value) = checksum_type {
-                builder = builder.checksum_type(multipart::checksum_type(value)?);
-            }
-
-            builder.build().map_err(|error| native_error(py, &error))
-        })()
+        let input = inputs::create_multipart_upload(
+            py,
+            bucket,
+            key,
+            expected_bucket_owner,
+            content_type,
+            content_encoding,
+            content_disposition,
+            content_language,
+            cache_control,
+            expires,
+            metadata,
+            tags,
+            checksum_algorithm,
+            checksum_type,
+        )
         .map_err(|error| before_mutation(py, error))?;
 
         let output = owner.mutate(py, |store| async move {
@@ -1519,56 +1443,37 @@ impl Store {
         let owner = self.owner()?;
         let (upload, source) = mikrio_embed::upload::Upload::channel();
 
-        let input = (|| {
-            let mut builder = mikrio::UploadPartInput::builder(
-                values::string(bucket)?,
-                values::string(key)?,
-                values::string(upload_id)?,
-                multipart::count(part_number)?,
-                source,
-            );
-
-            if let Some(value) = expected_bucket_owner {
-                builder = builder.expected_bucket_owner(values::string(value)?);
-            }
-
-            if let Some(value) = content_length {
-                builder = builder.content_length(values::integer(value)?);
-            }
-
-            if let Some(value) = checksum_algorithm {
-                builder = builder.checksum_algorithm(values::checksum_algorithm(value)?);
-            }
-
-            if let Some(value) = content_md5 {
-                builder = builder.content_md5(values::string(value)?);
-            }
-
-            if let Some(value) = checksum_crc32 {
-                builder = builder.checksum_crc32(values::string(value)?);
-            }
-
-            if let Some(value) = checksum_crc32c {
-                builder = builder.checksum_crc32c(values::string(value)?);
-            }
-
-            if let Some(value) = checksum_sha1 {
-                builder = builder.checksum_sha1(values::string(value)?);
-            }
-
-            if let Some(value) = checksum_sha256 {
-                builder = builder.checksum_sha256(values::string(value)?);
-            }
-
-            if let Some(value) = checksum_crc64_nvme {
-                builder = builder.checksum_crc64_nvme(values::string(value)?);
-            }
-
-            builder.build().map_err(|error| native_error(py, &error))
-        })()
+        let input = inputs::upload_part(
+            py,
+            bucket,
+            key,
+            upload_id,
+            part_number,
+            expected_bucket_owner,
+            content_length,
+            None,
+            checksum_algorithm,
+            content_md5,
+            checksum_crc32,
+            checksum_crc32c,
+            checksum_sha1,
+            checksum_sha256,
+            checksum_crc64_nvme,
+            source,
+        )
         .map_err(|error| before_mutation(py, error))?;
 
-        upload::part(py, owner, input, upload, body)
+        let store = owner.store.clone();
+
+        let output = upload::execute(
+            py,
+            &owner.runtime,
+            async move { store.upload_part(input).await },
+            upload,
+            body,
+        )?;
+
+        Ok(multipart::UploadPartOutput::new(&output))
     }
 
     #[pyo3(signature = (*, bucket, key, upload_id, part_number, copy_source, expected_bucket_owner=None, expected_source_bucket_owner=None, copy_source_if_match=None, copy_source_if_none_match=None, copy_source_if_modified_since=None, copy_source_if_unmodified_since=None, copy_source_range=None))]
@@ -1664,56 +1569,23 @@ impl Store {
     ) -> PyResult<multipart::CompleteMultipartUploadOutput> {
         let owner = self.owner()?;
 
-        let input = (|| {
-            let mut builder = mikrio::CompleteMultipartUploadInput::builder(
-                values::string(bucket)?,
-                values::string(key)?,
-                values::string(upload_id)?,
-                multipart::parts(parts)?,
-            );
-
-            if let Some(value) = expected_bucket_owner {
-                builder = builder.expected_bucket_owner(values::string(value)?);
-            }
-
-            if let Some(value) = if_match {
-                builder = builder.if_match(values::string(value)?);
-            }
-
-            if let Some(value) = if_none_match {
-                builder = builder.if_none_match(values::string(value)?);
-            }
-
-            if let Some(value) = content_length {
-                builder = builder.content_length(values::integer(value)?);
-            }
-
-            if let Some(value) = checksum_type {
-                builder = builder.checksum_type(multipart::checksum_type(value)?);
-            }
-
-            if let Some(value) = checksum_crc32 {
-                builder = builder.checksum_crc32(values::string(value)?);
-            }
-
-            if let Some(value) = checksum_crc32c {
-                builder = builder.checksum_crc32c(values::string(value)?);
-            }
-
-            if let Some(value) = checksum_sha1 {
-                builder = builder.checksum_sha1(values::string(value)?);
-            }
-
-            if let Some(value) = checksum_sha256 {
-                builder = builder.checksum_sha256(values::string(value)?);
-            }
-
-            if let Some(value) = checksum_crc64_nvme {
-                builder = builder.checksum_crc64_nvme(values::string(value)?);
-            }
-
-            builder.build().map_err(|error| native_error(py, &error))
-        })()
+        let input = inputs::complete_multipart_upload(
+            py,
+            bucket,
+            key,
+            upload_id,
+            parts,
+            expected_bucket_owner,
+            if_match,
+            if_none_match,
+            content_length,
+            checksum_type,
+            checksum_crc32,
+            checksum_crc32c,
+            checksum_sha1,
+            checksum_sha256,
+            checksum_crc64_nvme,
+        )
         .map_err(|error| before_mutation(py, error))?;
 
         let output = owner.mutate(py, |store| async move {
@@ -1734,20 +1606,9 @@ impl Store {
     ) -> PyResult<multipart::AbortMultipartUploadOutput> {
         let owner = self.owner()?;
 
-        let input = (|| {
-            let mut builder = mikrio::AbortMultipartUploadInput::builder(
-                values::string(bucket)?,
-                values::string(key)?,
-                values::string(upload_id)?,
-            );
-
-            if let Some(value) = expected_bucket_owner {
-                builder = builder.expected_bucket_owner(values::string(value)?);
-            }
-
-            builder.build().map_err(|error| native_error(py, &error))
-        })()
-        .map_err(|error| before_mutation(py, error))?;
+        let input =
+            inputs::abort_multipart_upload(py, bucket, key, upload_id, expected_bucket_owner)
+                .map_err(|error| before_mutation(py, error))?;
 
         let output = owner.mutate(py, |store| async move {
             store.abort_multipart_upload(input).await
@@ -1769,25 +1630,15 @@ impl Store {
     ) -> PyResult<multipart::ListPartsOutput> {
         let owner = self.owner()?;
 
-        let mut builder = mikrio::ListPartsInput::builder(
-            values::string(bucket)?,
-            values::string(key)?,
-            values::string(upload_id)?,
-        );
-
-        if let Some(value) = expected_bucket_owner {
-            builder = builder.expected_bucket_owner(values::string(value)?);
-        }
-
-        if let Some(value) = part_number_marker {
-            builder = builder.part_number_marker(multipart::count(value)?);
-        }
-
-        if let Some(value) = max_parts {
-            builder = builder.max_parts(multipart::count(value)?);
-        }
-
-        let input = builder.build().map_err(|error| native_error(py, &error))?;
+        let input = inputs::list_parts(
+            py,
+            bucket,
+            key,
+            upload_id,
+            expected_bucket_owner,
+            part_number_marker,
+            max_parts,
+        )?;
 
         let output = owner.call(py, |store| async move { store.list_parts(input).await })?;
 
@@ -1808,33 +1659,16 @@ impl Store {
     ) -> PyResult<multipart::ListMultipartUploadsOutput> {
         let owner = self.owner()?;
 
-        let mut builder = mikrio::ListMultipartUploadsInput::builder(values::string(bucket)?);
-
-        if let Some(value) = expected_bucket_owner {
-            builder = builder.expected_bucket_owner(values::string(value)?);
-        }
-
-        if let Some(value) = prefix {
-            builder = builder.prefix(values::string(value)?);
-        }
-
-        if let Some(value) = delimiter {
-            builder = builder.delimiter(values::string(value)?);
-        }
-
-        if let Some(value) = key_marker {
-            builder = builder.key_marker(values::string(value)?);
-        }
-
-        if let Some(value) = upload_id_marker {
-            builder = builder.upload_id_marker(values::string(value)?);
-        }
-
-        if let Some(value) = max_uploads {
-            builder = builder.max_uploads(multipart::count(value)?);
-        }
-
-        let input = builder.build().map_err(|error| native_error(py, &error))?;
+        let input = inputs::list_multipart_uploads(
+            py,
+            bucket,
+            expected_bucket_owner,
+            prefix,
+            delimiter,
+            key_marker,
+            upload_id_marker,
+            max_uploads,
+        )?;
 
         let output = owner.call(py, |store| async move {
             store.list_multipart_uploads(input).await
@@ -1873,94 +1707,45 @@ impl Store {
         let owner = self.owner()?;
         let (upload, source) = mikrio_embed::upload::Upload::channel();
 
-        let input = (|| {
-            let mut builder = mikrio::PutObjectInput::builder(
-                values::string(bucket)?,
-                values::string(key)?,
-                source,
-            );
-
-            if let Some(value) = expected_bucket_owner {
-                builder = builder.expected_bucket_owner(values::string(value)?);
-            }
-
-            if let Some(value) = content_length {
-                builder = builder.content_length(values::integer(value)?);
-            }
-
-            if let Some(value) = content_type {
-                builder = builder.content_type(values::string(value)?);
-            }
-
-            if let Some(value) = content_encoding {
-                builder = builder.content_encoding(values::string(value)?);
-            }
-
-            if let Some(value) = content_disposition {
-                builder = builder.content_disposition(values::string(value)?);
-            }
-
-            if let Some(value) = content_language {
-                builder = builder.content_language(values::string(value)?);
-            }
-
-            if let Some(value) = cache_control {
-                builder = builder.cache_control(values::string(value)?);
-            }
-
-            if let Some(value) = expires {
-                builder = builder.expires(values::timestamp(value)?);
-            }
-
-            if let Some(value) = metadata {
-                builder = builder.metadata(values::metadata(value.as_any())?);
-            }
-
-            if let Some(value) = tags {
-                builder = builder.tags(values::tags(value)?);
-            }
-
-            if let Some(value) = checksum_algorithm {
-                builder = builder.checksum_algorithm(values::checksum_algorithm(value)?);
-            }
-
-            if let Some(value) = content_md5 {
-                builder = builder.content_md5(values::string(value)?);
-            }
-
-            if let Some(value) = checksum_crc32 {
-                builder = builder.checksum_crc32(values::string(value)?);
-            }
-
-            if let Some(value) = checksum_crc32c {
-                builder = builder.checksum_crc32c(values::string(value)?);
-            }
-
-            if let Some(value) = checksum_sha1 {
-                builder = builder.checksum_sha1(values::string(value)?);
-            }
-
-            if let Some(value) = checksum_sha256 {
-                builder = builder.checksum_sha256(values::string(value)?);
-            }
-
-            if let Some(value) = checksum_crc64_nvme {
-                builder = builder.checksum_crc64_nvme(values::string(value)?);
-            }
-
-            if let Some(value) = if_match {
-                builder = builder.if_match(values::string(value)?);
-            }
-
-            if let Some(value) = if_none_match {
-                builder = builder.if_none_match(values::string(value)?);
-            }
-
-            builder.build().map_err(|error| native_error(py, &error))
-        })()
+        let input = inputs::put_builder(
+            bucket,
+            key,
+            expected_bucket_owner,
+            content_length,
+            None,
+            content_type,
+            content_encoding,
+            content_disposition,
+            content_language,
+            cache_control,
+            expires,
+            metadata,
+            tags,
+            checksum_algorithm,
+            content_md5,
+            checksum_crc32,
+            checksum_crc32c,
+            checksum_sha1,
+            checksum_sha256,
+            checksum_crc64_nvme,
+            if_match,
+            if_none_match,
+            source,
+        )
+        .and_then(|builder| builder.build().map_err(|error| native_error(py, &error)))
         .map_err(|error| before_mutation(py, error))?;
 
-        upload::put(py, owner, input, upload, body)
+        let store = owner.store.clone();
+
+        let output = upload::execute(
+            py,
+            &owner.runtime,
+            async move { store.put_object(input).await },
+            upload,
+            body,
+        )?;
+
+        Ok(outputs::PutObjectOutput::from(output))
     }
 
     #[pyo3(signature = (*, bucket, key, expected_bucket_owner=None, checksum_mode=None, range=None, part_number=None, if_match=None, if_none_match=None, if_modified_since=None, if_unmodified_since=None, response_content_type=None, response_content_encoding=None, response_content_disposition=None, response_content_language=None, response_cache_control=None, response_expires=None))]
@@ -1986,7 +1771,7 @@ impl Store {
     ) -> PyResult<outputs::GetObjectOutput> {
         let owner = self.owner()?;
 
-        let input = values::ReadInput {
+        let input = inputs::ReadInput {
             bucket,
             key,
             expected_bucket_owner,
@@ -2037,7 +1822,7 @@ impl Store {
     ) -> PyResult<outputs::HeadObjectOutput> {
         let owner = self.owner()?;
 
-        let input = values::ReadInput {
+        let input = inputs::ReadInput {
             bucket,
             key,
             expected_bucket_owner,
@@ -2121,21 +1906,8 @@ impl Store {
     ) -> PyResult<outputs::DeleteObjectOutput> {
         let owner = self.owner()?;
 
-        let input = (|| {
-            let mut builder =
-                mikrio::DeleteObjectInput::builder(values::string(bucket)?, values::string(key)?);
-
-            if let Some(value) = expected_bucket_owner {
-                builder = builder.expected_bucket_owner(values::string(value)?);
-            }
-
-            if let Some(value) = if_match {
-                builder = builder.if_match(values::string(value)?);
-            }
-
-            builder.build().map_err(|error| native_error(py, &error))
-        })()
-        .map_err(|error| before_mutation(py, error))?;
+        let input = inputs::delete_object(py, bucket, key, expected_bucket_owner, if_match)
+            .map_err(|error| before_mutation(py, error))?;
 
         owner.mutate(py, |store| async move { store.delete_object(input).await })?;
 
@@ -2190,6 +1962,16 @@ fn chain_cleanup_error(py: Python<'_>, primary: &PyErr, cleanup: PyErr) {
 
 fn native_error(py: Python<'_>, cause: &mikrio::StorageError) -> PyErr {
     let error = storage_error(py, cause.code().as_str(), &cause.to_string());
+
+    let value = error.value(py);
+
+    if let Err(failure) = value
+        .setattr("remote_status", cause.remote_status())
+        .and_then(|()| value.setattr("remote_code", cause.remote_code()))
+        .and_then(|()| value.setattr("request_id", cause.request_id()))
+    {
+        return failure;
+    }
 
     if let Some(progress) = cause.partial_result() {
         let projected = deletion::DeleteObjectsProgress::new(py, progress)
@@ -2260,12 +2042,36 @@ fn uncertain_mutation(py: Python<'_>, error: PyErr) -> PyErr {
     error
 }
 
+fn directory_path(py: Python<'_>, directory: &Bound<'_, PyAny>) -> PyResult<String> {
+    let directory = py.import("os")?.getattr("fspath")?.call1((directory,))?;
+
+    let directory = directory
+        .cast::<PyString>()
+        .map_err(|_| PyTypeError::new_err("directory must be str or os.PathLike[str]"))?;
+
+    let directory = directory
+        .to_str()
+        .map_err(|_| {
+            storage_error(
+                py,
+                "InvalidArgument",
+                "directory must be representable as UTF-8",
+            )
+        })?
+        .to_owned();
+
+    Ok(directory)
+}
+
 fn storage_error(py: Python<'_>, code: &str, message: &str) -> PyErr {
     let error = StorageError::new_err(message.to_owned());
     let value = error.value(py);
 
     let attributes = value
         .setattr("code", code)
+        .and_then(|()| value.setattr("remote_status", py.None()))
+        .and_then(|()| value.setattr("remote_code", py.None()))
+        .and_then(|()| value.setattr("request_id", py.None()))
         .and_then(|()| value.setattr("mutation_outcome", py.None()))
         .and_then(|()| value.setattr("partial_result", py.None()));
 
@@ -2299,6 +2105,7 @@ fn native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     deletion::register(module)?;
     module.add_class::<StoreInfo>()?;
     outputs::register(module)?;
+    s3::register(module)?;
     multipart::register(module)?;
     admin::register(module)?;
     access_configuration::register(module)?;

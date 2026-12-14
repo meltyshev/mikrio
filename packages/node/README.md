@@ -25,6 +25,11 @@ are included. Native packages are selected for the operating system and CPU;
 there is no install script or compiler fallback. Keep the matching SQLite
 companion with its native package.
 
+For an existing AWS S3 bucket, use `S3Store` to cache reads, pin files for
+offline use, and
+[queue uploads](https://meltyshev.github.io/mikrio/guides/offline-upload/). Pass
+`store.clientConfig()` to `S3Client` to use the AWS SDK in the same process.
+
 ## Experimental S3 tests
 
 `@mikrio/node/testing` starts a disposable S3 endpoint in the current worker.

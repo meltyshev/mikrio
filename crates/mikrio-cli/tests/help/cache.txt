@@ -1,0 +1,15 @@
+Manage cached responses in an existing S3 directory
+
+Usage: mikrio cache [OPTIONS] <COMMAND>
+
+Commands:
+  stats  Inspect space usage and connection counters
+  pin    Validate and protect one current object
+  unpin  Release one protected snapshot
+  evict  Remove replaceable responses for one key
+  clear  Remove all replaceable responses
+  help   Print this message or the help of the given subcommand(s)
+
+Options:
+      --json  Emit schema 1 JSON results and diagnostics
+  -h, --help  Print help

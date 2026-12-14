@@ -181,7 +181,7 @@ fn partial_validation_preserves_inputs_when_parent_search_is_denied() -> TestRes
 
     // The explicit validation boundary lets the actual metadata lookup fail;
     // a complete open would first fail its earlier directory inspection.
-    let result = validate_partial(&path);
+    let result = validate_partial(&path, false);
     restriction.restore()?;
     assert_permission_denied(&result.unwrap_err());
     assert_eq!(manifest(&path)?, before);

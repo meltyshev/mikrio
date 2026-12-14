@@ -72,7 +72,7 @@ fn candidates(
 }
 
 fn distribution(samples: &[Duration]) -> serde_json::Value {
-    assert_ne!(samples, []);
+    assert_ne!(samples.len(), 0);
     let mut sorted = samples.to_vec();
     sorted.sort_unstable();
 

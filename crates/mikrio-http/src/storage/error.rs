@@ -89,7 +89,9 @@ pub(super) fn failure(failure: OperationFailure) -> S3Error {
         OperationFailure::BucketAlreadyOwnedByYou => s3_error!(BucketAlreadyOwnedByYou),
         OperationFailure::BucketNotEmpty => s3_error!(BucketNotEmpty),
         OperationFailure::NoSuchUpload => s3_error!(NoSuchUpload),
-        OperationFailure::OperationAborted => s3_error!(OperationAborted),
+        OperationFailure::OperationAborted | OperationFailure::DeliveryConflict => {
+            s3_error!(OperationAborted)
+        }
         OperationFailure::InvalidPart => s3_error!(InvalidPart),
         OperationFailure::InvalidPartOrder => s3_error!(InvalidPartOrder),
         OperationFailure::EntityTooSmall => s3_error!(EntityTooSmall),

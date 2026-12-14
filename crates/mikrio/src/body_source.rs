@@ -3,12 +3,16 @@ use std::io::{self, Cursor};
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
+#[cfg(feature = "s3")]
+use mikrio_core::object::ByteLength;
 use tokio::io::{AsyncRead, ReadBuf};
 
 /// An owned upload source, read with the consumer's buffer and backpressure.
 /// Construction performs no I/O, starts no task and does not copy byte buffers.
 /// Dropping the source drops its reader; it does not commit an upload.
 pub struct BodySource {
+    #[cfg(feature = "s3")]
+    length: Option<u64>,
     reader: Pin<Box<dyn AsyncRead + Send + 'static>>,
 }
 
@@ -20,21 +24,46 @@ impl BodySource {
     pub fn from_reader(reader: impl AsyncRead + Send + 'static) -> Self {
         Self {
             reader: Box::pin(reader),
+            #[cfg(feature = "s3")]
+            length: None,
         }
+    }
+
+    #[cfg(feature = "s3")]
+    pub(crate) fn content_length(
+        &self,
+        declared: Option<ByteLength>,
+    ) -> Result<Option<ByteLength>, crate::StorageError> {
+        if declared.is_some() {
+            return Ok(declared);
+        }
+
+        self.length
+            .map(ByteLength::for_put)
+            .transpose()
+            .map_err(crate::StorageError::from_object)
     }
 }
 
 impl From<Vec<u8>> for BodySource {
     /// Transfer ownership without copying the payload.
     fn from(bytes: Vec<u8>) -> Self {
-        Self::from_reader(Cursor::new(bytes))
+        Self {
+            #[cfg(feature = "s3")]
+            length: u64::try_from(bytes.len()).ok(),
+            reader: Box::pin(Cursor::new(bytes)),
+        }
     }
 }
 
 impl From<Box<[u8]>> for BodySource {
     /// Transfer ownership without copying the payload.
     fn from(bytes: Box<[u8]>) -> Self {
-        Self::from_reader(Cursor::new(bytes))
+        Self {
+            #[cfg(feature = "s3")]
+            length: u64::try_from(bytes.len()).ok(),
+            reader: Box::pin(Cursor::new(bytes)),
+        }
     }
 }
 

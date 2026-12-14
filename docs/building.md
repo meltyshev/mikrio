@@ -290,6 +290,28 @@ packages; mikrio has no Go registry package. The SDK module uses `go.mod` and
 module toolchain and `GOTOOLCHAIN=local`, which prevents automatic toolchain
 replacement.
 
+### Embedded S3
+
+Install the [SDK inputs](#sdk-tests), then run the S3 store tests.
+
+```sh
+cargo test --locked -p mikrio-core --features s3,testing --lib -- \
+  connection::s3:: metadata::tests::cache interrupted_s3_creation \
+  --test-threads=1
+cargo test --locked -p mikrio-cli --test cli -- --test-threads=1
+cargo test --locked -p mikrio --no-default-features --features s3 --test s3
+cargo test --locked -p mikrio --features s3,testing --test s3 -- \
+  --test-threads=1
+uv run --project tests/sdk/python --no-sync python -m tools.test_sdk \
+  embedded --release
+```
+
+The `embedded` suite runs boto3 and the AWS SDK for JavaScript through
+in-process clients and `mikrio s3 run`. It checks cache reuse, multipart
+uploads, offline reads, and delivery against a local test server with temporary
+credentials. The `s3-fixture` feature is only used for tests. These checks do
+not contact AWS.
+
 ### S3 fixture tests
 
 Use Node.js 26 and the Go version in `tests/sdk/go/go.mod`. Complete

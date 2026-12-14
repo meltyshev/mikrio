@@ -1,2 +1,5 @@
 # Reviewed license digests require the exact upstream bytes on every platform.
 vendor/licenses/** -text
+
+# SQLite stores SQL line endings verbatim, so they affect schema fingerprints.
+crates/mikrio-core/sql/*.sql text eol=lf

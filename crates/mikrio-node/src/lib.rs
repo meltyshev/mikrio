@@ -13,6 +13,7 @@ mod multipart;
 mod object_attributes;
 mod object_tagging;
 mod objects;
+mod s3;
 mod testing;
 mod upload;
 mod values;
@@ -27,6 +28,9 @@ use napi::{Env, Error, JsError, JsValue, Result, Status};
 use napi_derive::napi;
 use tokio::sync::{Semaphore, watch};
 
+pub use s3::open_s3;
+#[cfg(feature = "s3-fixture")]
+pub use s3::open_s3_fixture;
 pub use testing::start_s3_test;
 
 static PENDING: Semaphore = Semaphore::const_new(32);
@@ -122,19 +126,8 @@ impl NativeStore {
     /// Reports framework dispatch and native shutdown errors.
     #[napi(catch_unwind)]
     pub fn close<'env>(&self, env: &'env Env) -> Result<PromiseRaw<'env, ()>> {
-        // The JS owner submits at most one close per connection and shares its
-        // promise. Shutdown must not compete with blocked acquisition permits:
-        // it may be what releases the resources those acquisitions need.
         let store = self.store.clone();
-
-        env.spawn_future_with_callback(
-            async move { Ok(contain(async move { store.close().await }).await) },
-            |env, result| {
-                result
-                    .map_err(|_| host_error(*env, "IoError", "native operation panicked"))?
-                    .map_err(|error| native_error(*env, &error))
-            },
-        )
+        close_store(env, async move { store.close().await })
     }
 }
 
@@ -207,6 +200,26 @@ fn native_error(env: Env, error: &mikrio::StorageError) -> Error {
 
     let value = JsError::from(converted).into_unknown(env);
 
+    if let Some(status) = error.remote_status() {
+        let attached = value.coerce_to_object().and_then(|mut object| {
+            object.set_named_property("remoteStatus", u32::from(status))?;
+
+            if let Some(code) = error.remote_code() {
+                object.set_named_property("remoteCode", code)?;
+            }
+
+            if let Some(id) = error.request_id() {
+                object.set_named_property("requestId", id)?;
+            }
+
+            Ok(())
+        });
+
+        if let Err(failure) = attached {
+            return failure;
+        }
+    }
+
     if let Some(progress) = error.partial_result() {
         let attached =
             deletion::NativeDeleteObjectsProgress::try_from(progress).and_then(|progress| {
@@ -245,6 +258,19 @@ fn with_outcome(env: Env, error: Error, outcome: &str) -> Error {
 // Only input-construction failures are known not to have dispatched a mutation.
 fn mutation_input_error(env: Env, error: &mikrio::StorageError) -> Error {
     with_outcome(env, native_error(env, error), "NotCommitted")
+}
+
+// The JS owner shares one close promise. Shutdown must stay independent of
+// acquisition permits because it can release the resources other calls need.
+fn close_store<F>(env: &Env, future: F) -> Result<PromiseRaw<'_, ()>>
+where
+    F: Future<Output = std::result::Result<(), mikrio::StorageError>> + Send + 'static,
+{
+    env.spawn_future_with_callback(async move { Ok(contain(future).await) }, |env, result| {
+        result
+            .map_err(|_| host_error(*env, "IoError", "native operation panicked"))?
+            .map_err(|error| native_error(*env, &error))
+    })
 }
 
 fn dispatch<'env, F, O, T>(

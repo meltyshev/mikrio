@@ -80,18 +80,14 @@ import type {
   SetPrincipalEnabledInput,
 } from "./values.cjs";
 import { startDelivery } from "./diagnostics.cjs";
-import {
-  StorageError,
-  beforeMutation,
-  canceled,
-  storageError,
-} from "./errors.cjs";
+import { StorageError, beforeMutation, storageError } from "./errors.cjs";
 import { loadNative, type NativeStore } from "./native.cjs";
-import { Call, invoke } from "./calls.cjs";
+import { invoke, openStore } from "./calls.cjs";
 import {
   tags,
   bucketInput,
   listObjectsInput,
+  listObjectsOutput,
   listBucketsInput,
   deleteInput,
   deleteObjectsInput,
@@ -101,7 +97,7 @@ import {
   record,
   string,
 } from "./inputs.cjs";
-import { fromNative } from "./body.cjs";
+import { getObject } from "./body.cjs";
 import { put } from "./upload.cjs";
 import type {
   CreateBucketInput,
@@ -133,6 +129,32 @@ export { ObjectBody } from "./body.cjs";
 export { Server } from "./listener.cjs";
 export type { Credentials, ListenOptions } from "./listener.cjs";
 export type * from "./values.cjs";
+export { S3Store, DeliveryWorker } from "./s3.cjs";
+export type {
+  CacheStats,
+  Delivery,
+  DeliveryState,
+  DeliverySummary,
+  EnqueueObjectInput,
+  GetDeliveryInput,
+  GetDeliveryBodyInput,
+  ListDeliveriesInput,
+  ListDeliveriesOutput,
+  RetryDeliveryInput,
+  DiscardDeliveryInput,
+  FlushDeliveriesInput,
+  CacheRemoval,
+  Freshness,
+  WriteMode,
+  S3DeleteObjectOutput,
+  PinObjectInput,
+  UnpinObjectInput,
+  EvictObjectInput,
+  S3StoreInfo,
+  S3OpenOptions,
+  S3HeadObjectOutput,
+  S3GetObjectOutput,
+} from "./s3.cjs";
 
 /** Values for offline local initialization or reopen. */
 export interface OpenOptions {
@@ -185,54 +207,18 @@ export class Store {
     callOptions?: CallOptions,
   ): Promise<Store> {
     const { directory, region, createIfMissing } = openOptions(options);
-    const call = new Call(callOptions, false);
-    const { signal, cancellation } = call;
 
-    try {
-      // Recheck after registration so a signal cannot be missed during setup.
-      if (signal?.aborted) {
-        throw canceled(signal);
-      }
-
-      const store = await loadNative().open(
-        directory,
-        region,
-        createIfMissing ?? true,
-        cancellation,
-      );
-
-      if (signal?.aborted) {
-        const error = canceled(signal);
-
-        try {
-          await store.close();
-        } catch (closeError: unknown) {
-          throw new AggregateError(
-            [error, storageError(closeError)],
-            "Open cancellation cleanup failed",
-            { cause: closeError },
-          );
-        }
-
-        throw error;
-      }
-
-      return new Store(store, CONSTRUCTOR_KEY);
-    } catch (error: unknown) {
-      const translated = storageError(error);
-
-      const wasCanceled =
-        translated instanceof StorageError &&
-        translated.code === "OperationCanceled";
-
-      if (wasCanceled && signal?.aborted) {
-        throw canceled(signal);
-      }
-
-      throw translated;
-    } finally {
-      call.close();
-    }
+    return await openStore(
+      callOptions,
+      (cancellation) =>
+        loadNative().open(
+          directory,
+          region,
+          createIfMissing ?? true,
+          cancellation,
+        ),
+      (store) => new Store(store, CONSTRUCTOR_KEY),
+    );
   }
 
   get info(): StoreInfo {
@@ -1178,23 +1164,7 @@ export class Store {
       this.#native.listObjectsV2(request, cancellation),
     );
 
-    return Object.freeze({
-      contents: Object.freeze(
-        output.contents.map((object) =>
-          Object.freeze({
-            key: object.key,
-            size: object.size,
-            etag: object.etag,
-            lastModified: new Date(object.lastModified),
-          }),
-        ),
-      ),
-      commonPrefixes: Object.freeze(
-        output.commonPrefixes.map((prefix) => Object.freeze({ prefix })),
-      ),
-      isTruncated: output.isTruncated,
-      nextContinuationToken: output.nextContinuationToken ?? undefined,
-    });
+    return listObjectsOutput(output);
   }
 
   /** Create a bucket using the store's persisted region. */
@@ -1343,41 +1313,7 @@ export class Store {
     input: GetObjectInput,
     options?: CallOptions,
   ): Promise<GetObjectOutput> {
-    const fields = readInput(input);
-    const call = new Call(options, false);
-    let selected: Awaited<ReturnType<NativeStore["getObject"]>> | undefined;
-
-    try {
-      selected = await this.#native.getObject(fields, call.cancellation);
-      const facts = readOutput(selected.facts);
-      const body = await fromNative(selected.body, call);
-
-      return Object.freeze({ ...facts, body });
-    } catch (error: unknown) {
-      call.close();
-      const converted = storageError(error);
-
-      const primary =
-        converted instanceof StorageError &&
-        converted.code === "OperationCanceled" &&
-        call.signal?.aborted
-          ? canceled(call.signal)
-          : converted;
-
-      if (selected !== undefined) {
-        try {
-          await selected.body.close();
-        } catch (cleanup: unknown) {
-          throw new AggregateError(
-            [primary, storageError(cleanup)],
-            "GET cleanup failed",
-            { cause: cleanup },
-          );
-        }
-      }
-
-      throw primary;
-    }
+    return await getObject(this.#native, input, options);
   }
 
   /** Read current metadata and conditions without opening the payload. */

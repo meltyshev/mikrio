@@ -5,6 +5,9 @@ Usage: mikrio [OPTIONS] <COMMAND>
 Commands:
   init        Initialize or reopen storage and ensure buckets exist
   serve       Serve a foreground S3 listener until shutdown
+  s3          Access one AWS S3 bucket through a private loopback listener
+  cache       Manage cached responses in an existing S3 directory
+  delivery    Operate durable submissions in an existing S3 directory
   principal   Administer persistent application identities in an existing store
   access-key  Create, inventory and revoke persistent application credentials
   policy      Replace, read or delete one bucket or identity policy locally
@@ -16,4 +19,4 @@ Options:
   -h, --help     Print help
   -V, --version  Print version
 
-Persistent commands require a positional store directory after the complete command path. Administration requires an existing store. Directory access is trusted authority; no HTTP administration or AWS profile discovery. Use -- before a leading-hyphen directory. Exit codes: 0 success, 2 invalid input/configuration, 1 storage/runtime/I/O failure. test run preserves a failing child's status. JSON result output precedes close; also check the exit status.
+Persistent commands require a positional store directory after the complete command path. Administration requires an existing store. Directory access is trusted authority; no HTTP administration. Only S3 connections use AWS credentials. Use -- before a leading-hyphen directory. Exit codes: 0 success, 2 invalid input/configuration, 1 storage/runtime/I/O failure. Both run commands preserve a failing child's status. JSON result output precedes close; also check the exit status.

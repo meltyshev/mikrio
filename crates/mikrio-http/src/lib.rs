@@ -31,7 +31,8 @@ use origin::ResponseOrigin;
 /// before releasing its store. [`Listener`] supplies that ownership for the facade.
 pub struct Service {
     inner: S3Service,
-    cors: cors::Cors,
+    offline: bool,
+    cors: Option<cors::Cors>,
     public_endpoint: Option<ResponseOrigin>,
     connections: tokio::sync::Semaphore,
     #[cfg(feature = "testing")]
@@ -136,40 +137,23 @@ impl Service {
         connection: Connection,
         #[cfg(feature = "testing")] controller: Option<testing::Controller>,
     ) -> std::io::Result<Self> {
-        let mut config = S3Config::default();
-
-        config.expected_region = Some(region.parse().map_err(|_| {
-            std::io::Error::other("stored region cannot be encoded by HTTP adapter")
-        })?);
-
-        config.sig_v4_allowed_services = vec!["s3".into()];
-        config.sig_v4_strict_path = true;
-        config.enable_sig_v2 = false;
-        config.normalize_forward_slash_path = false;
-        config.operation_id_routing = false;
-        config.xml_max_body_size = 8 * 1024 * 1024;
-        config.form_max_field_size = 20 * 1024;
-        config.form_max_fields_size = 20 * 1024;
-        config.form_max_envelope_size = Some(20 * 1024);
-        config.form_max_parts = 64;
-        config.post_object_max_file_size = 5_368_709_120;
-        config.aws_chunked_stream_max_chunk_size = 64 * 1024;
+        let config = protocol_config(region)?;
 
         // The Java SDK signs 128 KiB chunks. Bound the extra verification
         // buffer to disposable listeners, even in a feature-unified build.
         #[cfg(feature = "testing")]
-        if controller.is_some() {
+        let config = if controller.is_some() {
+            let mut config = config;
             config.aws_chunked_stream_max_chunk_size = 128 * 1024;
-        }
-
-        let mut builder = S3ServiceBuilder::new(backend);
-        builder.set_config(Arc::new(StaticConfigProvider::new(Arc::new(config))));
-        builder.set_auth(access.clone());
-        builder.set_access(access);
+            config
+        } else {
+            config
+        };
 
         Ok(Self {
-            inner: builder.build(),
-            cors: cors::Cors::new(connection),
+            inner: protocol(backend, access, config),
+            offline: false,
+            cors: Some(cors::Cors::new(connection)),
             public_endpoint: None,
             connections: tokio::sync::Semaphore::new(64),
             #[cfg(feature = "testing")]
@@ -188,36 +172,15 @@ impl Service {
             .as_ref()
             .map(|controller| testing::Guard::enter(controller, &mut request));
 
-        let mut random = [0; 16];
-
-        getrandom::fill(&mut random).map_err(|_| {
-            s3s::HttpError::from_std_error(Box::new(std::io::Error::other(
-                "request identifier unavailable",
-            )))
-        })?;
-
-        let request_id = s3s::service::RequestId(u128::from_be_bytes(random));
-        request.extensions_mut().insert(request_id);
+        let request_id = identify(&mut request)?;
 
         #[cfg(feature = "testing")]
         if let Some(guard) = &guard {
             guard.identify(request_id);
         }
 
-        // Hyper retains repeated headers. Reject singleton ambiguity before a
-        // parser can treat a duplicate auth header as absent/anonymous.
-        if access::ambiguous_headers(request.headers()) {
-            let mut response = http::Response::new(s3s::Body::empty());
-            *response.status_mut() = http::StatusCode::BAD_REQUEST;
-
-            response
-                .headers_mut()
-                .insert("x-amz-request-id", request_id.into());
-
-            response.headers_mut().insert(
-                http::header::CONNECTION,
-                http::HeaderValue::from_static("close"),
-            );
+        if let Some(mut response) = ambiguous(&request, request_id) {
+            set_offline_header(&mut response, self.offline);
 
             #[cfg(feature = "testing")]
             if let Some(guard) = guard {
@@ -227,8 +190,15 @@ impl Service {
             return Ok(response);
         }
 
-        let cors = self
-            .cors
+        let Some(policy) = &self.cors else {
+            let mut response = dispatch(&self.inner, request.map(progress::incoming)).await?;
+
+            set_offline_header(&mut response, self.offline);
+
+            return Ok(response);
+        };
+
+        let cors = policy
             .actual(request.method(), request.uri(), request.headers())
             .await;
 
@@ -242,7 +212,7 @@ impl Service {
             // A browser preflights the actual URL, whose signature covers the
             // intended method and headers, not OPTIONS. Only the subsequent
             // storage request authenticates those credentials.
-            let mut response = match self.cors.preflight(request).await {
+            let mut response = match policy.preflight(request).await {
                 Ok(response) => response,
                 Err(mut error) => {
                     error.set_request_id(request_id.to_string());
@@ -259,9 +229,7 @@ impl Service {
 
             response
         } else {
-            let result = REQUEST_KEY
-                .scope(RefCell::new(None), self.inner.call(request))
-                .await;
+            let result = dispatch(&self.inner, request).await;
 
             #[cfg(feature = "testing")]
             if result.is_err()
@@ -289,6 +257,102 @@ impl Service {
         Ok(response)
     }
 }
+
+fn protocol_config(region: &str) -> std::io::Result<S3Config> {
+    let mut config = S3Config::default();
+
+    config.expected_region =
+        Some(region.parse().map_err(|_| {
+            std::io::Error::other("stored region cannot be encoded by HTTP adapter")
+        })?);
+
+    config.sig_v4_allowed_services = vec!["s3".into()];
+    config.sig_v4_strict_path = true;
+    config.enable_sig_v2 = false;
+    config.normalize_forward_slash_path = false;
+    config.operation_id_routing = false;
+    config.xml_max_body_size = 8 * 1024 * 1024;
+    config.form_max_field_size = 20 * 1024;
+    config.form_max_fields_size = 20 * 1024;
+    config.form_max_envelope_size = Some(20 * 1024);
+    config.form_max_parts = 64;
+    config.post_object_max_file_size = 5_368_709_120;
+    config.aws_chunked_stream_max_chunk_size = 64 * 1024;
+
+    Ok(config)
+}
+
+fn protocol(
+    backend: impl s3s::S3,
+    access: impl s3s::auth::S3Auth + s3s::access::S3Access + Clone,
+    config: S3Config,
+) -> S3Service {
+    let mut builder = S3ServiceBuilder::new(backend);
+    builder.set_config(Arc::new(StaticConfigProvider::new(Arc::new(config))));
+    builder.set_auth(access.clone());
+    builder.set_access(access);
+    builder.build()
+}
+
+fn identify<T>(request: &mut http::Request<T>) -> Result<s3s::service::RequestId, s3s::HttpError> {
+    let mut random = [0; 16];
+
+    getrandom::fill(&mut random).map_err(|_| {
+        s3s::HttpError::from_std_error(Box::new(std::io::Error::other(
+            "request identifier unavailable",
+        )))
+    })?;
+
+    let request_id = s3s::service::RequestId(u128::from_be_bytes(random));
+    request.extensions_mut().insert(request_id);
+
+    Ok(request_id)
+}
+
+fn ambiguous<T>(
+    request: &http::Request<T>,
+    request_id: s3s::service::RequestId,
+) -> Option<s3s::HttpResponse> {
+    // Hyper retains repeated headers. Reject singleton ambiguity before a
+    // parser can treat a duplicate auth header as absent/anonymous.
+    if access::ambiguous_headers(request.headers()) {
+        let mut response = http::Response::new(s3s::Body::empty());
+        *response.status_mut() = http::StatusCode::BAD_REQUEST;
+
+        response
+            .headers_mut()
+            .insert("x-amz-request-id", request_id.into());
+
+        response.headers_mut().insert(
+            http::header::CONNECTION,
+            http::HeaderValue::from_static("close"),
+        );
+
+        return Some(response);
+    }
+
+    None
+}
+
+fn set_offline_header(response: &mut s3s::HttpResponse, offline: bool) {
+    if offline {
+        response
+            .headers_mut()
+            .insert("x-mikrio-offline", http::HeaderValue::from_static("true"));
+    }
+}
+
+async fn dispatch(
+    service: &S3Service,
+    request: s3s::HttpRequest,
+) -> Result<s3s::HttpResponse, s3s::HttpError> {
+    REQUEST_KEY
+        .scope(RefCell::new(None), service.call(request))
+        .await
+}
+
+#[cfg(feature = "s3")]
+pub use storage::s3::{Client, Response};
 
 #[cfg(test)]
 mod tests;

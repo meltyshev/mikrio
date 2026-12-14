@@ -70,6 +70,7 @@ impl FixtureDirectory {
             path,
             Some("us-east-1".into()),
             crate::OpenMode::CreateIfMissing,
+            crate::initialize::Target::Local(&crate::metadata::migration::LOCAL_REGISTRY),
             Some(self),
         )
         .await

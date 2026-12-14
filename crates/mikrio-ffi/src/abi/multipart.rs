@@ -267,17 +267,12 @@ pub(super) struct CreateMultipartUploadInput {
 
 input_layout!(CreateMultipartUploadInput);
 
-/// # Safety
-/// Follow `include/mikrio.h`: keep handles and declared input bytes live and
-/// immutable for this call. Input records and arrays must be aligned; output
-/// slots must be aligned, writable and disjoint. Do not race handle release.
-#[unsafe(no_mangle)]
-pub(super) unsafe extern "C" fn mikrio_v1_store_create_multipart_upload(
-    store: *const StoreHandle,
+store_operation!(mikrio_v1_store_create_multipart_upload, mikrio_v1_s3_store_create_multipart_upload, (
+    store,
     input: *const CreateMultipartUploadInput,
     result: *mut *mut mikrio::CreateMultipartUploadOutput,
     error: *mut *mut Error,
-) -> u32 {
+) {
     // SAFETY: the caller retains readable sized inputs, nested spans/arrays and
     // a live handle for this call, with disjoint writable output slots.
     unsafe {
@@ -351,7 +346,7 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_create_multipart_upload(
             Ok(())
         })
     }
-}
+});
 
 #[derive(Clone, Copy)]
 #[repr(C)]
@@ -375,17 +370,12 @@ pub(super) struct UploadPartInput {
 
 input_layout!(UploadPartInput);
 
-/// # Safety
-/// Follow `include/mikrio.h`: keep handles and declared input bytes live and
-/// immutable for this call. Input records and arrays must be aligned; output
-/// slots must be aligned, writable and disjoint. Do not race handle release.
-#[unsafe(no_mangle)]
-pub(super) unsafe extern "C" fn mikrio_v1_store_begin_upload_part(
-    store: *const StoreHandle,
+store_operation!(mikrio_v1_store_begin_upload_part, mikrio_v1_s3_store_begin_upload_part, (
+    store,
     input: *const UploadPartInput,
     result: *mut *mut WriterHandle,
     error: *mut *mut Error,
-) -> u32 {
+) {
     // SAFETY: the caller retains readable sized inputs, nested spans/arrays and
     // a live handle for this call, with disjoint writable output slots.
     unsafe {
@@ -445,12 +435,17 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_begin_upload_part(
 
             let input = builder.build()?;
 
-            let writer = Writer::begin_part(owner, upload, input)?;
+            let store = owner.store.clone();
+
+            let writer = Writer::begin_part(&owner.runtime, upload, async move {
+                store.upload_part(input).await
+            })?;
+
             *result = Box::into_raw(Box::new(WriterHandle(ProcessBound::new(writer))));
             Ok(())
         })
     }
-}
+});
 
 #[derive(Clone, Copy)]
 #[repr(C)]
@@ -567,17 +562,12 @@ pub(super) struct CompleteMultipartUploadInput {
 
 input_layout!(CompleteMultipartUploadInput);
 
-/// # Safety
-/// Follow `include/mikrio.h`: keep handles and declared input bytes live and
-/// immutable for this call. Input records and arrays must be aligned; output
-/// slots must be aligned, writable and disjoint. Do not race handle release.
-#[unsafe(no_mangle)]
-pub(super) unsafe extern "C" fn mikrio_v1_store_complete_multipart_upload(
-    store: *const StoreHandle,
+store_operation!(mikrio_v1_store_complete_multipart_upload, mikrio_v1_s3_store_complete_multipart_upload, (
+    store,
     input: *const CompleteMultipartUploadInput,
     result: *mut *mut mikrio::CompleteMultipartUploadOutput,
     error: *mut *mut Error,
-) -> u32 {
+) {
     // SAFETY: the caller retains readable sized inputs, nested spans/arrays and
     // a live handle for this call, with disjoint writable output slots.
     unsafe {
@@ -642,7 +632,7 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_complete_multipart_upload(
             Ok(())
         })
     }
-}
+});
 
 #[derive(Clone, Copy)]
 #[repr(C)]
@@ -656,16 +646,11 @@ pub(super) struct AbortMultipartUploadInput {
 
 input_layout!(AbortMultipartUploadInput);
 
-/// # Safety
-/// Follow `include/mikrio.h`: keep handles and declared input bytes live and
-/// immutable for this call. Input records and arrays must be aligned; output
-/// slots must be aligned, writable and disjoint. Do not race handle release.
-#[unsafe(no_mangle)]
-pub(super) unsafe extern "C" fn mikrio_v1_store_abort_multipart_upload(
-    store: *const StoreHandle,
+store_operation!(mikrio_v1_store_abort_multipart_upload, mikrio_v1_s3_store_abort_multipart_upload, (
+    store,
     input: *const AbortMultipartUploadInput,
     error: *mut *mut Error,
-) -> u32 {
+) {
     // SAFETY: the caller retains readable sized inputs, nested spans/arrays and
     // a live handle for this call, with disjoint writable output slots.
     unsafe {
@@ -689,7 +674,7 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_abort_multipart_upload(
             Ok(())
         })
     }
-}
+});
 
 #[derive(Clone, Copy)]
 #[repr(C)]
@@ -705,17 +690,12 @@ pub(super) struct ListPartsInput {
 
 input_layout!(ListPartsInput);
 
-/// # Safety
-/// Follow `include/mikrio.h`: keep handles and declared input bytes live and
-/// immutable for this call. Input records and arrays must be aligned; output
-/// slots must be aligned, writable and disjoint. Do not race handle release.
-#[unsafe(no_mangle)]
-pub(super) unsafe extern "C" fn mikrio_v1_store_list_parts(
-    store: *const StoreHandle,
+store_operation!(mikrio_v1_store_list_parts, mikrio_v1_s3_store_list_parts, (
+    store,
     input: *const ListPartsInput,
     result: *mut *mut mikrio::ListPartsOutput,
     error: *mut *mut Error,
-) -> u32 {
+) {
     // SAFETY: the caller retains readable sized inputs, nested spans/arrays and
     // a live handle for this call, with disjoint writable output slots.
     unsafe {
@@ -755,7 +735,7 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_list_parts(
             Ok(())
         })
     }
-}
+});
 
 #[derive(Clone, Copy)]
 #[repr(C)]
@@ -772,17 +752,12 @@ pub(super) struct ListMultipartUploadsInput {
 
 input_layout!(ListMultipartUploadsInput);
 
-/// # Safety
-/// Follow `include/mikrio.h`: keep handles and declared input bytes live and
-/// immutable for this call. Input records and arrays must be aligned; output
-/// slots must be aligned, writable and disjoint. Do not race handle release.
-#[unsafe(no_mangle)]
-pub(super) unsafe extern "C" fn mikrio_v1_store_list_multipart_uploads(
-    store: *const StoreHandle,
+store_operation!(mikrio_v1_store_list_multipart_uploads, mikrio_v1_s3_store_list_multipart_uploads, (
+    store,
     input: *const ListMultipartUploadsInput,
     result: *mut *mut mikrio::ListMultipartUploadsOutput,
     error: *mut *mut Error,
-) -> u32 {
+) {
     // SAFETY: the caller retains readable sized inputs, nested spans/arrays and
     // a live handle for this call, with disjoint writable output slots.
     unsafe {
@@ -829,7 +804,7 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_list_multipart_uploads(
             Ok(())
         })
     }
-}
+});
 
 #[derive(Default)]
 #[repr(C)]
@@ -1104,8 +1079,12 @@ pub(super) unsafe extern "C" fn mikrio_v1_list_multipart_uploads_output_item(
         key: Span::borrowed(upload.key()),
         upload_id: Span::borrowed(upload.upload_id()),
         initiated_ms: upload.initiated().as_unix_millis(),
-        checksum_algorithm: Span::borrowed(upload.checksum_algorithm().as_str()),
-        checksum_type: Span::borrowed(upload.checksum_type().as_str()),
+        checksum_algorithm: Span::optional(
+            upload
+                .checksum_algorithm()
+                .map(mikrio::ChecksumAlgorithm::as_str),
+        ),
+        checksum_type: Span::optional(upload.checksum_type().map(mikrio::ChecksumType::as_str)),
     }
 }
 
@@ -1136,14 +1115,7 @@ pub(super) unsafe extern "C" fn mikrio_v1_list_parts_output_view(
         parts_count: u64::try_from(value.parts().len()).unwrap_or(u64::MAX),
         is_truncated: u32::from(value.is_truncated()),
         is_truncated_reserved: 0,
-        next_part_number_marker: value.next_part_number_marker().map_or_else(
-            OptionalU64::default,
-            |value| OptionalU64 {
-                present: 1,
-                reserved: 0,
-                value: u64::from(value),
-            },
-        ),
+        next_part_number_marker: value.next_part_number_marker().into(),
         checksum_algorithm: Span::borrowed(value.checksum_algorithm().as_str()),
         checksum_type: Span::borrowed(value.checksum_type().as_str()),
     }

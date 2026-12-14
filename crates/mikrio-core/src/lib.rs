@@ -51,6 +51,8 @@ mod protocol_fault;
 
 #[cfg(feature = "testing")]
 pub use connection::FixtureDirectory;
+#[cfg(feature = "s3")]
+pub use connection::s3;
 pub use connection::{
     CommitSection, Connection, ConnectionError, ConnectionInfo, ListenerControl, ListenerLease,
     Operation, WorkProgress,

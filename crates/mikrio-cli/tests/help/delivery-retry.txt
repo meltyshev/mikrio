@@ -1,0 +1,11 @@
+Schedule another safe attempt or proof
+
+Usage: mikrio delivery retry [OPTIONS] --delivery-id <ID> <DIR>
+
+Arguments:
+  <DIR>  Managed store directory
+
+Options:
+      --delivery-id <ID>  Exact delivery ID
+      --json              Emit schema 1 JSON results and diagnostics
+  -h, --help              Print help

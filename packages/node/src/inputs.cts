@@ -4,12 +4,16 @@ import type {
   NativePutInput,
   NativeReadInput,
   NativeReadOutput,
+  NativeS3ReadOutput,
+  NativeStore,
 } from "./native.cjs";
+import type { S3HeadObjectOutput } from "./s3.cjs";
 import type {
   ChecksumAlgorithm,
   HeadObjectOutput,
   Tag,
   ListObjectsV2Input,
+  ListObjectsV2Output,
   ListBucketsInput,
   DeleteObjectsInput,
   ObjectIdentifier,
@@ -309,39 +313,60 @@ export function metadata(value: unknown): readonly Tag[] | undefined {
   return entries;
 }
 
+const OBJECT_FIELDS = [
+  "bucket",
+  "key",
+  "body",
+  "expectedBucketOwner",
+  "contentLength",
+  "contentType",
+  "contentEncoding",
+  "contentDisposition",
+  "contentLanguage",
+  "cacheControl",
+  "expires",
+  "metadata",
+  "checksumAlgorithm",
+  "contentMd5",
+  "checksumCrc32",
+  "checksumCrc32c",
+  "checksumSha1",
+  "checksumSha256",
+  "checksumCrc64Nvme",
+];
+
+export function enqueueInput(
+  value: unknown,
+): ReturnType<typeof putInput> & { deliveryId: string } {
+  const input = record(
+    value,
+    [...OBJECT_FIELDS, "deliveryId"],
+    "EnqueueObjectInput",
+  );
+
+  if (typeof input.contentLength !== "bigint") {
+    throw new TypeError("contentLength must be a bigint");
+  }
+
+  return { ...writeFields(input), deliveryId: string(input.deliveryId) };
+}
+
 export function putInput(value: unknown): {
   input: NativePutInput;
   body: Uint8Array | AsyncIterable<Uint8Array>;
 } {
-  const input = record(
-    value,
-    [
-      "bucket",
-      "key",
-      "body",
-      "expectedBucketOwner",
-      "contentLength",
-      "contentType",
-      "contentEncoding",
-      "contentDisposition",
-      "contentLanguage",
-      "cacheControl",
-      "expires",
-      "metadata",
-      "tags",
-      "checksumAlgorithm",
-      "contentMd5",
-      "checksumCrc32",
-      "checksumCrc32c",
-      "checksumSha1",
-      "checksumSha256",
-      "checksumCrc64Nvme",
-      "ifMatch",
-      "ifNoneMatch",
-    ],
-    "PutObjectInput",
+  return writeFields(
+    record(
+      value,
+      [...OBJECT_FIELDS, "tags", "ifMatch", "ifNoneMatch"],
+      "PutObjectInput",
+    ),
   );
+}
 
+function writeFields(
+  input: Record<string, unknown>,
+): ReturnType<typeof putInput> {
   if (input.contentLength !== undefined) {
     if (typeof input.contentLength !== "bigint") {
       throw new TypeError("contentLength must be a bigint or undefined");
@@ -418,7 +443,31 @@ export function byteBound(value: unknown, positive: boolean): number {
   return input.maxBytes;
 }
 
-export function readOutput(output: NativeReadOutput): HeadObjectOutput {
+export function listObjectsOutput(
+  output: Awaited<ReturnType<NativeStore["listObjectsV2"]>>,
+): ListObjectsV2Output {
+  return Object.freeze({
+    contents: Object.freeze(
+      output.contents.map((object) =>
+        Object.freeze({
+          key: object.key,
+          size: object.size,
+          etag: object.etag,
+          lastModified: new Date(object.lastModified),
+        }),
+      ),
+    ),
+    commonPrefixes: Object.freeze(
+      output.commonPrefixes.map((prefix) => Object.freeze({ prefix })),
+    ),
+    isTruncated: output.isTruncated,
+    nextContinuationToken: output.nextContinuationToken ?? undefined,
+  });
+}
+
+export function readOutput(output: NativeReadOutput): HeadObjectOutput;
+export function readOutput(output: NativeS3ReadOutput): S3HeadObjectOutput;
+export function readOutput(output: NativeS3ReadOutput): S3HeadObjectOutput {
   const entries: [string, string][] = output.metadata.map(({ key, value }) => [
     key,
     value,

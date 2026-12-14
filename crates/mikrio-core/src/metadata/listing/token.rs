@@ -9,26 +9,26 @@ use crate::object::ListObjectsRequest;
 const PREFIX_LENGTH: usize = 4 + 1 + 16 + 16 + 32;
 const MAX_PAYLOAD: usize = PREFIX_LENGTH + 3 + 1024;
 
-pub(super) enum Cursor {
+pub(in crate::metadata) enum Cursor {
     Inclusive(Vec<u8>),
     Exclusive(Vec<u8>),
 }
 
 impl Cursor {
-    pub(super) fn bytes(&self) -> &[u8] {
+    pub(in crate::metadata) fn bytes(&self) -> &[u8] {
         match self {
             Self::Inclusive(bytes) | Self::Exclusive(bytes) => bytes,
         }
     }
 }
 
-pub(super) struct Scope {
+pub(in crate::metadata) struct Scope {
     signer: TokenSigner,
     prefix: Vec<u8>,
 }
 
 impl Scope {
-    pub(super) fn load(
+    pub(in crate::metadata) fn load(
         transaction: &Transaction<'_>,
         bucket_id: [u8; 16],
         request: &ListObjectsRequest,
@@ -55,7 +55,7 @@ impl Scope {
         Ok(Self { signer, prefix })
     }
 
-    pub(super) fn encode(&self, cursor: &Cursor) -> Result<String, OperationError> {
+    pub(in crate::metadata) fn encode(&self, cursor: &Cursor) -> Result<String, OperationError> {
         if cursor.bytes().is_empty() || cursor.bytes().len() > 1024 {
             return Err(invalid_token());
         }
@@ -68,7 +68,10 @@ impl Scope {
         self.signer.encode(payload)
     }
 
-    pub(super) fn decode(&self, token: Option<&str>) -> Result<Option<Cursor>, OperationError> {
+    pub(in crate::metadata) fn decode(
+        &self,
+        token: Option<&str>,
+    ) -> Result<Option<Cursor>, OperationError> {
         let Some(token) = token else { return Ok(None) };
         let payload = self.signer.decode(token, MAX_PAYLOAD)?;
 

@@ -24,6 +24,18 @@ pub struct NativeBucketInput {
     pub expected_bucket_owner: Option<Utf16String>,
 }
 
+impl NativeBucketInput {
+    pub(super) fn try_into_head_input(self, env: Env) -> Result<mikrio::HeadBucketInput> {
+        let mut builder = mikrio::HeadBucketInput::builder(try_to_string(env, &self.bucket)?);
+
+        if let Some(owner) = self.expected_bucket_owner {
+            builder = builder.expected_bucket_owner(try_to_string(env, &owner)?);
+        }
+
+        builder.build().map_err(|error| native_error(env, &error))
+    }
+}
+
 #[napi(object)]
 pub struct NativePutInput {
     pub bucket: Utf16String,
@@ -56,6 +68,16 @@ impl NativePutInput {
         env: Env,
         source: mikrio::BodySource,
     ) -> Result<mikrio::PutObjectInput> {
+        self.try_into_builder(env, source)?
+            .build()
+            .map_err(|error| native_error(env, &error))
+    }
+
+    pub(crate) fn try_into_builder(
+        self,
+        env: Env,
+        source: mikrio::BodySource,
+    ) -> Result<mikrio::PutObjectInputBuilder> {
         let mut builder = mikrio::PutObjectInput::builder(
             try_to_string(env, &self.bucket)?,
             try_to_string(env, &self.key)?,
@@ -158,7 +180,7 @@ impl NativePutInput {
             );
         }
 
-        builder.build().map_err(|error| native_error(env, &error))
+        Ok(builder)
     }
 }
 
@@ -259,6 +281,10 @@ pub struct NativeDeleteInput {
 
 #[napi(object, object_from_js = false)]
 pub struct NativePutOutput {
+    pub version_id: Option<String>,
+    pub delivery_id: Option<String>,
+    pub delivery_state: Option<String>,
+    pub checksum_type: Option<String>,
     pub etag: String,
     pub checksum_crc32: Option<String>,
     #[napi(js_name = "checksumCrc32c")]
@@ -271,6 +297,14 @@ pub struct NativePutOutput {
 impl From<mikrio::PutObjectOutput> for NativePutOutput {
     fn from(output: mikrio::PutObjectOutput) -> Self {
         Self {
+            version_id: output.version_id().map(str::to_owned),
+            delivery_id: output.delivery_id().map(str::to_owned),
+            delivery_state: output
+                .delivery_state()
+                .map(|state| state.as_str().to_owned()),
+            checksum_type: output
+                .checksum_type()
+                .map(|value| value.as_str().to_owned()),
             etag: output.etag().to_owned(),
             checksum_crc32: output.checksum_crc32().map(str::to_owned),
             checksum_crc32c: output.checksum_crc32c().map(str::to_owned),
@@ -287,7 +321,8 @@ pub struct NativeReadOutput {
     pub etag: String,
     pub last_modified: i64,
     pub metadata: Vec<NativeMetadata>,
-    pub tag_count: u32,
+    pub tag_count: Option<u32>,
+    pub version_id: Option<String>,
     pub content_type: Option<String>,
     pub content_encoding: Option<String>,
     pub content_disposition: Option<String>,
@@ -319,7 +354,44 @@ impl From<&mikrio::HeadObjectOutput> for NativeReadOutput {
                     value: value.clone(),
                 })
                 .collect(),
+            tag_count: Some(output.tag_count()),
+            version_id: None,
+            content_type: output.content_type().map(str::to_owned),
+            content_encoding: output.content_encoding().map(str::to_owned),
+            content_disposition: output.content_disposition().map(str::to_owned),
+            content_language: output.content_language().map(str::to_owned),
+            cache_control: output.cache_control().map(str::to_owned),
+            content_range: output.content_range().map(str::to_owned),
+            checksum_crc32: output.checksum_crc32().map(str::to_owned),
+            checksum_crc32c: output.checksum_crc32c().map(str::to_owned),
+            checksum_sha1: output.checksum_sha1().map(str::to_owned),
+            checksum_sha256: output.checksum_sha256().map(str::to_owned),
+            checksum_crc64_nvme: output.checksum_crc64_nvme().map(str::to_owned),
+            expires: output.expires().map(mikrio::Timestamp::as_unix_millis),
+            parts_count: output.parts_count(),
+            checksum_type: output
+                .checksum_type()
+                .map(|value| value.as_str().to_owned()),
+        }
+    }
+}
+
+impl From<&mikrio::S3HeadObjectOutput> for NativeReadOutput {
+    fn from(output: &mikrio::S3HeadObjectOutput) -> Self {
+        Self {
+            content_length: output.content_length().into(),
+            etag: output.etag().to_owned(),
+            last_modified: output.last_modified().as_unix_millis(),
+            metadata: output
+                .metadata()
+                .iter()
+                .map(|(key, value)| NativeMetadata {
+                    key: key.clone(),
+                    value: value.clone(),
+                })
+                .collect(),
             tag_count: output.tag_count(),
+            version_id: output.version_id().map(str::to_owned),
             content_type: output.content_type().map(str::to_owned),
             content_encoding: output.content_encoding().map(str::to_owned),
             content_disposition: output.content_disposition().map(str::to_owned),
@@ -378,22 +450,42 @@ fn try_to_checksum_mode(env: Env, value: &[u16]) -> Result<mikrio::ChecksumMode>
     Ok(mikrio::ChecksumMode::Enabled)
 }
 
+fn checked_count(value: f64) -> Option<u32> {
+    if value.is_sign_negative() || value > f64::from(u32::MAX) || value.fract() != 0.0 {
+        return None;
+    }
+
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::as_conversions,
+        reason = "only nonnegative integral values in the u32 range reach this cast"
+    )]
+    Some(value as u32)
+}
+
 pub(crate) fn try_to_count(env: Env, value: f64) -> Result<u32> {
-    value
-        .to_string()
-        .parse()
-        .map_err(|_| host_error(env, "InvalidArgument", "expected an unsigned integer"))
+    checked_count(value)
+        .ok_or_else(|| host_error(env, "InvalidArgument", "expected an unsigned integer"))
+}
+
+pub(super) fn try_to_page_size(env: Env, value: f64) -> Result<u32> {
+    checked_count(value).ok_or_else(|| host_error(env, "InvalidArgument", "invalid page size"))
 }
 
 pub(crate) fn try_to_content_length(env: Env, value: &BigInt) -> Result<u64> {
+    unsigned(
+        env,
+        value,
+        "contentLength must fit an unsigned 64-bit integer",
+    )
+}
+
+pub(super) fn unsigned(env: Env, value: &BigInt, message: &str) -> Result<u64> {
     let (negative, value, lossless) = value.get_u64();
 
     if negative || !lossless {
-        return Err(host_error(
-            env,
-            "InvalidArgument",
-            "contentLength must fit an unsigned 64-bit integer",
-        ));
+        return Err(host_error(env, "InvalidArgument", message));
     }
 
     Ok(value)

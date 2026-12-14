@@ -21,6 +21,18 @@ pub enum Work {
     Metadata,
     /// Deferred physical cleanup.
     Cleanup,
+    /// Write-through object creation or replacement.
+    PutObject,
+    /// Write-through object deletion.
+    DeleteObject,
+    /// Origin multipart initiation.
+    CreateMultipartUpload,
+    /// Origin part creation or replacement.
+    UploadPart,
+    /// Origin multipart publication.
+    CompleteMultipartUpload,
+    /// Origin multipart cancellation.
+    AbortMultipartUpload,
 }
 
 impl Work {
@@ -30,6 +42,12 @@ impl Work {
         match self {
             Self::Metadata => "metadata",
             Self::Cleanup => "cleanup",
+            Self::PutObject => "put_object",
+            Self::DeleteObject => "delete_object",
+            Self::CreateMultipartUpload => "create_multipart_upload",
+            Self::UploadPart => "upload_part",
+            Self::CompleteMultipartUpload => "complete_multipart_upload",
+            Self::AbortMultipartUpload => "abort_multipart_upload",
         }
     }
 }
@@ -40,6 +58,8 @@ enum Failure {
     Permission,
     Capacity,
     OtherIo,
+    #[cfg(feature = "s3")]
+    UnknownOutcome,
 }
 
 /// One bounded maintenance sample, never an atomic store-wide inventory.
@@ -67,6 +87,8 @@ impl Failure {
             Self::Permission => "permission",
             Self::Capacity => "capacity",
             Self::OtherIo => "io",
+            #[cfg(feature = "s3")]
+            Self::UnknownOutcome => "unknown_outcome",
         }
     }
 }
@@ -119,6 +141,11 @@ impl Diagnostic {
         }
 
         Self::new(store_id, work, Failure::OtherIo)
+    }
+
+    #[cfg(feature = "s3")]
+    pub(crate) fn unknown_outcome(store_id: StoreId, work: Work) -> Self {
+        Self::new(store_id, work, Failure::UnknownOutcome)
     }
 
     fn new(store_id: StoreId, work: Work, failure: Failure) -> Self {

@@ -1,0 +1,12 @@
+Access one AWS S3 bucket through a private loopback listener
+
+Usage: mikrio s3 [OPTIONS] <COMMAND>
+
+Commands:
+  run    Run one S3-only child with temporary credentials
+  serve  Serve until shutdown and print private readiness credentials
+  help   Print this message or the help of the given subcommand(s)
+
+Options:
+      --json  Emit schema 1 JSON results and diagnostics
+  -h, --help  Print help

@@ -39,17 +39,12 @@ pub(super) struct ServerInfoView {
     credentials: Credentials,
 }
 
-/// # Safety
-/// Follow `include/mikrio.h`: keep handles and declared input bytes live and
-/// immutable for this call. Input records and arrays must be aligned; output
-/// slots must be aligned, writable and disjoint. Do not race handle release.
-#[unsafe(no_mangle)]
-pub(super) unsafe extern "C" fn mikrio_v1_store_listen(
-    store: *const StoreHandle,
+store_operation!(mikrio_v1_store_listen, mikrio_v1_s3_store_listen, (
+    store,
     options: *const ListenOptions,
     result: *mut *mut ServerHandle,
     error: *mut *mut Error,
-) -> u32 {
+) {
     // SAFETY: sized caller inputs and live handle are borrowed only during this
     // call; both disjoint writable output slots are cleared before work begins.
     unsafe {
@@ -98,7 +93,7 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_listen(
             Ok(())
         })
     }
-}
+});
 
 /// # Safety
 /// The handle must remain live and aligned throughout this call, without racing

@@ -25,8 +25,14 @@ fn recognized_marker_removed_after_inspection_never_authorizes_guard_only_recove
     fs::rename(path.join("store.json"), &saved_marker)?;
     let before = manifest(&path)?;
 
-    let result =
-        OpenedStore::open_prepared(path.clone(), None, &root, &initial, &manager, &REGISTRY);
+    let result = OpenedStore::open_prepared(
+        path.clone(),
+        None,
+        &root,
+        &initial,
+        &manager,
+        &crate::initialize::Target::Local(&LOCAL_REGISTRY),
+    );
 
     let error = result.err().unwrap();
     assert_eq!(error.failure(), OpenFailure::InvalidStoreDirectory);

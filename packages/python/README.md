@@ -16,6 +16,11 @@ or explicitly close stores, listeners, and response bodies. The wheel includes
 type stubs, `py.typed`, and the matching SQLite companion; keep the package
 intact.
 
+For an existing AWS S3 bucket, use `S3Store` to
+[cache reads](https://meltyshev.github.io/mikrio/guides/s3-cache/), pin files
+for offline use, and queue uploads. Call `store.boto3_client()` to use classic
+boto3 in the same process.
+
 ## Experimental S3 tests
 
 `mikrio.testing` starts a disposable S3 endpoint in the current process. Install

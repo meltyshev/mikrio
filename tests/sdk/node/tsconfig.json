@@ -12,6 +12,7 @@
     "rootDir": "src",
     "outDir": "dist",
     "paths": {
+      "@mikrio/node": ["../../../packages/node/dist/index.d.mts"],
       "@mikrio/node/testing": ["../../../packages/node/dist/testing.d.mts"]
     },
     "types": ["node"]

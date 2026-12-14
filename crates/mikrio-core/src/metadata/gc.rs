@@ -171,6 +171,11 @@ impl MetadataDatabase {
         #[cfg(test)]
         let _protocol = crate::protocol_fault::Scope::enter("gc.mark");
 
+        #[cfg(feature = "s3")]
+        if self.registry.is_s3 {
+            return self.mark_cache_blob(blob_id);
+        }
+
         self.write(|transaction| {
             let row: Option<(String, i64)> = transaction
                 .query_row(
@@ -263,6 +268,11 @@ impl MetadataDatabase {
     pub(crate) fn gc_finish(&mut self, blob_id: BlobId) -> Result<(), OperationError> {
         #[cfg(test)]
         let _protocol = crate::protocol_fault::Scope::enter("gc.finish");
+
+        #[cfg(feature = "s3")]
+        if self.registry.is_s3 {
+            return self.finish_cache_blob(blob_id);
+        }
 
         self.write(|transaction| {
             let state: Option<String> = transaction

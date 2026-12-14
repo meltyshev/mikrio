@@ -4,14 +4,14 @@ use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::process::{ExitCode, ExitStatus};
+use std::process::ExitCode;
 
 use clap::ArgMatches;
 use mikrio::testing::{S3Connection, S3Test, S3TestErrorCode, Scenario};
-use tokio::process::{Child, Command};
+use tokio::process::Command;
 
-use crate::Shutdown;
 use crate::stdio::diagnostic;
+use crate::{Shutdown, child};
 
 pub(super) fn run(values: ArgMatches) -> ExitCode {
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -25,18 +25,7 @@ pub(super) fn run(values: ArgMatches) -> ExitCode {
             1
         });
 
-    #[cfg(unix)]
-    {
-        ExitCode::from(u8::try_from(status).unwrap_or(1))
-    }
-
-    #[cfg(windows)]
-    {
-        // Stable ExitCode accepts only u8. The runtime, child and fixture
-        // have all settled before propagating the full Windows exit code.
-        #[expect(clippy::exit, reason = "preserve the native child status on Windows")]
-        std::process::exit(status)
-    }
+    child::exit_code(status)
 }
 
 async fn execute(mut values: ArgMatches) -> io::Result<i32> {
@@ -97,7 +86,7 @@ async fn execute(mut values: ArgMatches) -> io::Result<i32> {
         let mut command = Command::new(executable);
         command.args(program).kill_on_drop(true);
         configure(&mut command, &fixture.connection());
-        run_child(command, &mut shutdown).await
+        child::run(command, &mut shutdown, std::future::pending()).await
     };
 
     finish(&fixture, &mut shutdown, result).await
@@ -152,16 +141,7 @@ fn scenario(path: &Path) -> Option<Scenario> {
 }
 
 fn configure(command: &mut Command, connection: &S3Connection) {
-    for (name, _) in std::env::vars_os() {
-        if name
-            .as_encoded_bytes()
-            .get(..4)
-            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"AWS_"))
-        {
-            command.env_remove(name);
-        }
-    }
-
+    child::clear_aws(command);
     let credentials = connection.credentials();
 
     command
@@ -174,63 +154,6 @@ fn configure(command: &mut Command, connection: &S3Connection) {
         )
         .env("MIKRIO_S3_PATH_STYLE", "true")
         .env("AWS_EC2_METADATA_DISABLED", "true");
-}
-
-async fn run_child(mut command: Command, shutdown: &mut Shutdown) -> io::Result<i32> {
-    let mut child = command.spawn()?;
-
-    let result = tokio::select! {
-        status = child.wait() => status,
-        () = shutdown.wait() => {
-            cancel(&mut child, shutdown);
-            child.wait().await
-        }
-    };
-
-    match result {
-        Ok(status) => Ok(exit_status(status)),
-        Err(error) => {
-            child.kill().await?;
-            Err(error)
-        }
-    }
-}
-
-fn cancel(child: &mut Child, shutdown: &Shutdown) {
-    #[cfg(unix)]
-    {
-        use rustix::process::{Pid, kill_process};
-
-        // The child has not been reaped. Its PID cannot belong to another process.
-        if let Some(id) = child
-            .id()
-            .and_then(|id| i32::try_from(id).ok())
-            .and_then(Pid::from_raw)
-            && kill_process(id, shutdown.signal()).is_ok()
-        {
-            return;
-        }
-    }
-
-    #[cfg(windows)]
-    let _ = shutdown;
-
-    if child.start_kill().is_err() {
-        diagnostic("S3 test child cancellation failed");
-    }
-}
-
-fn exit_status(status: ExitStatus) -> i32 {
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::ExitStatusExt;
-
-        if let Some(signal) = status.signal() {
-            return 128 + signal;
-        }
-    }
-
-    status.code().unwrap_or(1)
 }
 
 #[cfg(test)]

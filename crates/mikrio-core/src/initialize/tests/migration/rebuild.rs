@@ -92,6 +92,7 @@ fn registry() -> &'static Registry {
     ]));
 
     Box::leak(Box::new(Registry {
+        is_s3: false,
         formats,
         transitions: &[Transition {
             from: 1,

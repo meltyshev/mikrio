@@ -502,7 +502,9 @@ impl MetadataDatabase {
                 .conditions
                 .evaluate(&selected.etag, selected.last_modified)
                 .map_err(|error| match error {
-                    ReadConditionFailure::NotModified => OperationError::not_modified(&selected),
+                    ReadConditionFailure::NotModified => {
+                        OperationError::not_modified(&selected.etag, &selected.representation)
+                    }
                     ReadConditionFailure::PreconditionFailed => {
                         OperationError::new(OperationFailure::PreconditionFailed)
                     }

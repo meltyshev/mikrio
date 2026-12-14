@@ -1,0 +1,11 @@
+Wait for current work without starting a worker
+
+Usage: mikrio delivery flush [OPTIONS] --timeout-ms <MS> <DIR>
+
+Arguments:
+  <DIR>  Managed store directory
+
+Options:
+      --json             Emit schema 1 JSON results and diagnostics
+      --timeout-ms <MS>  Positive timeout in milliseconds
+  -h, --help             Print help

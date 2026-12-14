@@ -8,19 +8,29 @@ import type {
 /** A domain failure; an absent outcome never establishes mutation rollback. */
 export class StorageError extends Error {
   readonly code: string;
+  readonly remoteStatus?: number | undefined;
+  readonly remoteCode?: string | undefined;
+  readonly requestId?: string | undefined;
   readonly mutationOutcome?: MutationOutcome | undefined;
   readonly partialResult?: DeleteObjectsProgress | undefined;
 
   constructor(
     code: string,
     message: string,
-    options?: ErrorOptions,
+    options?: ErrorOptions & {
+      remoteStatus?: number | undefined;
+      remoteCode?: string | undefined;
+      requestId?: string | undefined;
+    },
     outcome?: MutationOutcome,
     partialResult?: DeleteObjectsProgress,
   ) {
     super(message, options);
     this.name = "StorageError";
     this.code = code;
+    this.remoteStatus = options?.remoteStatus;
+    this.remoteCode = options?.remoteCode;
+    this.requestId = options?.requestId;
     this.mutationOutcome = outcome;
     this.partialResult = partialResult;
   }
@@ -47,7 +57,21 @@ export function storageError(error: unknown): unknown {
   return new StorageError(
     error.code,
     error.message,
-    { cause: error.cause },
+    {
+      cause: error.cause,
+      remoteStatus:
+        "remoteStatus" in error && typeof error.remoteStatus === "number"
+          ? error.remoteStatus
+          : undefined,
+      remoteCode:
+        "remoteCode" in error && typeof error.remoteCode === "string"
+          ? error.remoteCode
+          : undefined,
+      requestId:
+        "requestId" in error && typeof error.requestId === "string"
+          ? error.requestId
+          : undefined,
+    },
     outcome,
     "partialResult" in error ? progress(error.partialResult) : undefined,
   );

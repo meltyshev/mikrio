@@ -6,16 +6,58 @@ description:
 
 # S3 compatibility
 
-mikrio implements a local, general-purpose S3 subset. It is not a complete AWS
-S3, IAM, or STS replacement. Configure clients with the listener endpoint,
-persisted region, explicit credentials, and path-style addressing. Use Signature
-Version 4.
+Use `Store` for local buckets and [`S3Store`](api.md#embedded-s3) for an
+existing AWS S3 bucket. Both listeners accept Signature Version 4 requests with
+path-style addressing. Configure the endpoint, region, and credentials together.
+SDKs and transfer helpers can require additional operations.
 
-The operations below are implemented. SDK versions and transfer helpers may have
-additional requirements. Remote browser deployments and the full high-level AWS
-CLI transfer matrix have not been verified for 0.1.0.
+## S3 store
+
+`S3Store`, its embedded SDK clients, and its loopback listener support the
+following operations on the current objects in one regional bucket.
+
+- **Buckets and listings** include HeadBucket and ListObjectsV2 with prefixes,
+  delimiters, and pagination.
+- **Reads** include HeadObject and GetObject with a single byte range, read
+  conditions, and checksum mode.
+- **Writes** include PutObject with metadata, checksums, `If-Match`, and
+  `If-None-Match`, and DeleteObject with `If-Match`.
+- **Multipart uploads** include CreateMultipartUpload, UploadPart, ListParts,
+  ListMultipartUploads, CompleteMultipartUpload, and AbortMultipartUpload.
+
+Online `WriteThrough` sends writes to S3. A pending
+[delivery](api.md#explicit-delivery) reserves its key against PUT, DELETE, and
+multipart completion through that directory. Conflicts return HTTP 409
+(`OperationAborted`). An active write also prevents a new delivery for its key.
+
+In [write-back mode](api.md#write-back-and-offline-access), PUT and multipart
+completion accept new objects locally. Upload IDs, parts, and upload listings
+belong to the directory. DELETE and write conditions are unsupported. GET, HEAD,
+and LIST include pending objects. Each online object listing requires an
+authorized S3 response.
+
+Offline reads and listings use local data only. Keep pagination tokens within
+the original directory, view, and filters. HeadBucket, pin refresh, worker
+startup, and write-through mutations require an online connection. Offline
+responses include `x-mikrio-offline: true`. A missing local copy returns HTTP
+503 (`ServiceUnavailable`).
+
+Cacheable responses use S3 Standard and SSE-S3. They need a non-null version ID
+or a single-part ETag with 32 hexadecimal digits. Responses with
+`Cache-Control: no-store`, composite checksums, or multiple checksums bypass the
+cache. A single cached response can hold up to 5 GiB, subject to
+[available space](storage.md#s3-directories).
+
+Use a direct S3 client for version selection, copy, batch deletes, tagging,
+part-number reads, response overrides, Requester Pays, explicit encryption
+options, presigned URLs, and bucket administration.
+
+The [SDK checks](building.md#embedded-s3) use a local test server. Verify access
+and encryption settings against your own bucket.
 
 ## Operations
+
+The remaining sections describe the local `Store`.
 
 - **Buckets:** CreateBucket, ListBuckets, HeadBucket, DeleteBucket,
   GetBucketLocation.
@@ -36,9 +78,10 @@ CLI transfer matrix have not been verified for 0.1.0.
   GetBucketAcl, GetObjectAcl.
 - **Signed forms:** PostObject (HTTP only).
 
-Native bindings expose the same 40 storage operations; signed form POST uses the
-existing PUT worker and has no additional native method. Local principal,
-policy, and key administration is described in [the API guide](api.md).
+The local `Store` provides 40 native storage operations and 12
+[administration methods](api.md#access-administration). Signed form POST uses
+the existing PUT worker. Transfer helpers and high-level AWS CLI commands can
+issue requests outside this subset.
 
 ## Object behavior
 
@@ -137,8 +180,7 @@ shows a permanent-key workflow.
   APIs.
 - Mutable ACLs, cross-account delegation, IAM provisioning, roles, and STS
   tokens.
-- Virtual-hosted bucket addressing, directory buckets, and a remote storage
-  backend.
+- Virtual-hosted bucket addressing and directory buckets.
 
 Recognized unsupported semantics fail explicitly rather than being silently
 accepted. Native filesystem access remains administrative authority, outside the

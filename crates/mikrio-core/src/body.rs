@@ -264,6 +264,31 @@ impl ReadBody {
     }
 }
 
+// Uploads own a fresh cursor. Dropping the adapter cancels the source and
+// leaves any in-flight read under its original operation ticket.
+#[cfg(feature = "s3")]
+pub(crate) struct UploadReader(pub ReadBody);
+
+#[cfg(feature = "s3")]
+impl tokio::io::AsyncRead for UploadReader {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        buffer: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let source = self
+            .0
+            .source
+            .as_mut()
+            .ok_or_else(|| io::Error::other(BodyError::closed()))?;
+
+        source
+            .as_mut()
+            .poll_read(context, buffer)
+            .map_err(io::Error::other)
+    }
+}
+
 impl Drop for ReadBody {
     fn drop(&mut self) {
         self.start_close();

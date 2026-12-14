@@ -133,6 +133,64 @@ impl Listener {
 
         let lease = connection.reserve_listener()?;
 
+        Self::start(
+            lease,
+            host,
+            port,
+            origin,
+            bootstrap,
+            |lease, bootstrap, _| {
+                Service::for_listener(
+                    lease.connection().clone(),
+                    Some(bootstrap),
+                    #[cfg(feature = "testing")]
+                    controller,
+                )
+            },
+        )
+        .await
+    }
+
+    /// Bind a signed, loopback-only listener for the bound regional bucket.
+    ///
+    /// # Errors
+    /// Refuses non-loopback hosts, an occupied slot or a failed socket bind.
+    #[cfg(feature = "s3")]
+    pub async fn bind_s3(
+        connection: &mikrio_core::s3::S3Connection,
+        host: &str,
+        port: u16,
+        bootstrap: Arc<Bootstrap>,
+    ) -> Result<Self, ConnectionError> {
+        let (host, _) = parse_options(host, None)?;
+
+        if !host.is_loopback() {
+            return Err(invalid("S3 requires a loopback listener"));
+        }
+
+        let (lease, scoped) = connection.reserve_listener()?;
+
+        Self::start(
+            lease,
+            host,
+            port,
+            None,
+            bootstrap,
+            |_, bootstrap, address| {
+                super::storage::s3::listener(scoped, bootstrap, address.to_string())
+            },
+        )
+        .await
+    }
+
+    async fn start(
+        lease: ListenerLease,
+        host: IpAddr,
+        port: u16,
+        origin: Option<ResponseOrigin>,
+        bootstrap: Arc<Bootstrap>,
+        build: impl FnOnce(&ListenerLease, Arc<Bootstrap>, SocketAddr) -> io::Result<Service>,
+    ) -> Result<Self, ConnectionError> {
         #[cfg(test)]
         tests::startup_checkpoint(tests::Startup::Reserved, None).await;
 
@@ -160,13 +218,7 @@ impl Listener {
 
         let endpoint = format!("http://{}", SocketAddr::new(local_host, address.port()));
 
-        let mut service = Service::for_listener(
-            lease.connection().clone(),
-            Some(Arc::clone(&bootstrap)),
-            #[cfg(feature = "testing")]
-            controller,
-        )
-        .map_err(open_error)?;
+        let mut service = build(&lease, Arc::clone(&bootstrap), address).map_err(open_error)?;
 
         service.public_endpoint =
             Some(origin.unwrap_or(ResponseOrigin::parse(&endpoint).map_err(open_error)?));

@@ -14,7 +14,7 @@ mod identity_race;
 mod rebuild;
 mod restore;
 
-const BASE: &str = include_str!("../../../schema.sql");
+const BASE: &str = include_str!("../../../sql/local-1.sql");
 const EXTEND: &str = "ALTER TABLE buckets ADD COLUMN migration_name_bytes INTEGER
     CHECK (migration_name_bytes IS NULL OR migration_name_bytes >= 0);
     CREATE INDEX migration_names_idx ON buckets (migration_name_bytes) WHERE name IS NOT NULL;";
@@ -29,6 +29,7 @@ static FORMATS: &[Format] = &[
     },
 ];
 static SYNTHETIC: Registry = Registry {
+    is_s3: false,
     checkpoint: None,
     formats: FORMATS,
     transitions: &[Transition {
@@ -192,6 +193,7 @@ fn fail_apply(connection: &rusqlite::Connection) -> Result<(), MetadataError> {
 #[test]
 fn failed_migration_prerequisite_or_sql_preserves_the_original_store() -> TestResult {
     static PREREQUISITE: Registry = Registry {
+        is_s3: false,
         checkpoint: None,
         formats: FORMATS,
         transitions: &[Transition {
@@ -204,6 +206,7 @@ fn failed_migration_prerequisite_or_sql_preserves_the_original_store() -> TestRe
     };
 
     static SQL: Registry = Registry {
+        is_s3: false,
         checkpoint: None,
         formats: FORMATS,
         transitions: &[Transition {
@@ -235,12 +238,14 @@ fn failed_migration_prerequisite_or_sql_preserves_the_original_store() -> TestRe
 #[test]
 fn invalid_registry_or_matching_version_with_wrong_schema_never_repairs_a_store() -> TestResult {
     static MISSING: Registry = Registry {
+        is_s3: false,
         checkpoint: None,
         formats: FORMATS,
         transitions: &[],
     };
 
     static GAPPED: Registry = Registry {
+        is_s3: false,
         checkpoint: None,
         formats: FORMATS,
         transitions: &[Transition {
@@ -253,6 +258,7 @@ fn invalid_registry_or_matching_version_with_wrong_schema_never_repairs_a_store(
     };
 
     static DUPLICATE: Registry = Registry {
+        is_s3: false,
         checkpoint: None,
         formats: &[
             Format {
@@ -368,6 +374,7 @@ fn migration_rejects_changed_immutable_identity_and_missing_sweeps_before_commit
         let original = crate::test_backup::manifest(&path)?;
 
         let registry = Box::leak(Box::new(Registry {
+            is_s3: false,
             checkpoint: None,
             formats: FORMATS,
             transitions: Box::leak(Box::new([Transition {
@@ -400,6 +407,7 @@ fn migration_rejects_changed_immutable_identity_and_missing_sweeps_before_commit
 #[test]
 fn normal_open_resolves_migration_commit_acknowledgment_from_fresh_state() -> TestResult {
     static LOST_ACK: Registry = Registry {
+        is_s3: false,
         formats: FORMATS,
         transitions: SYNTHETIC.transitions,
         checkpoint: Some(lost_acknowledgment),
@@ -501,6 +509,7 @@ fn killed_normal_open_migrations_recover_old_or_new_state_and_reopen_twice() -> 
 #[ignore = "Owned subprocess entry for normal-open migration scenarios"]
 fn normal_open_migration_child() -> TestResult {
     static PAUSED: Registry = Registry {
+        is_s3: false,
         formats: FORMATS,
         transitions: SYNTHETIC.transitions,
         checkpoint: Some(process_checkpoint),

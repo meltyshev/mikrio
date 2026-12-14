@@ -1,0 +1,11 @@
+Inspect a receipt without contacting S3
+
+Usage: mikrio delivery get [OPTIONS] --delivery-id <ID> <DIR>
+
+Arguments:
+  <DIR>  Managed store directory
+
+Options:
+      --delivery-id <ID>  Exact delivery ID
+      --json              Emit schema 1 JSON results and diagnostics
+  -h, --help              Print help

@@ -44,6 +44,44 @@ pub(super) struct ObjectSummaryView {
     last_modified_at_ms: i64,
 }
 
+pub(super) unsafe fn list_input(
+    input: *const ListObjectsInput,
+) -> Result<mikrio::ListObjectsV2Input, Error> {
+    // SAFETY: the caller keeps the sized record and all referenced spans live.
+    unsafe {
+        let input = sized(input)?;
+
+        let mut builder = mikrio::ListObjectsV2Input::builder(input.bucket.text()?);
+
+        if let Some(value) = input.expected_bucket_owner.optional_text()? {
+            builder = builder.expected_bucket_owner(value);
+        }
+
+        if let Some(value) = input.prefix.optional_text()? {
+            builder = builder.prefix(value);
+        }
+
+        if let Some(value) = input.delimiter.optional_text()? {
+            builder = builder.delimiter(value);
+        }
+
+        if let Some(value) = input.continuation_token.optional_text()? {
+            builder = builder.continuation_token(value);
+        }
+
+        if let Some(value) = input.start_after.optional_text()? {
+            builder = builder.start_after(value);
+        }
+
+        if let Some(value) = input.max_keys.get()? {
+            builder = builder
+                .max_keys(u32::try_from(value).map_err(|_| Error::invalid("invalid page size"))?);
+        }
+
+        Ok(builder.build()?)
+    }
+}
+
 /// # Safety
 /// Follow `include/mikrio.h`: keep handles and declared input bytes live and
 /// immutable for this call. Input records and arrays must be aligned; output
@@ -61,37 +99,7 @@ pub(super) unsafe extern "C" fn mikrio_v1_store_list_objects_v2(
         entry(error, None, || {
             let result = output(result)?;
             let owner = required(store)?.0.get()?;
-            let input = sized(input)?;
-
-            let mut builder = mikrio::ListObjectsV2Input::builder(input.bucket.text()?);
-
-            if let Some(value) = input.expected_bucket_owner.optional_text()? {
-                builder = builder.expected_bucket_owner(value);
-            }
-
-            if let Some(value) = input.prefix.optional_text()? {
-                builder = builder.prefix(value);
-            }
-
-            if let Some(value) = input.delimiter.optional_text()? {
-                builder = builder.delimiter(value);
-            }
-
-            if let Some(value) = input.continuation_token.optional_text()? {
-                builder = builder.continuation_token(value);
-            }
-
-            if let Some(value) = input.start_after.optional_text()? {
-                builder = builder.start_after(value);
-            }
-
-            if let Some(value) = input.max_keys.get()? {
-                builder = builder.max_keys(
-                    u32::try_from(value).map_err(|_| Error::invalid("invalid page size"))?,
-                );
-            }
-
-            let input = builder.build()?;
+            let input = list_input(input)?;
 
             let value = owner.call(|store| async move { store.list_objects_v2(input).await })?;
             *result = Box::into_raw(Box::new(value));

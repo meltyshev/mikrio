@@ -72,7 +72,7 @@ impl ListObjectsV2Input {
         self.max_keys.get()
     }
 
-    fn into_core(self) -> mikrio_core::object::ListObjectsRequest {
+    pub(crate) fn into_core(self) -> mikrio_core::object::ListObjectsRequest {
         mikrio_core::object::ListObjectsRequest {
             bucket: self.bucket,
             expected_owner: self.expected_bucket_owner,
@@ -446,7 +446,13 @@ impl Store {
             .await
             .map_err(StorageError::from_operation)?;
 
-        Ok(ListObjectsV2Output {
+        Ok(ListObjectsV2Output::from_core(output))
+    }
+}
+
+impl ListObjectsV2Output {
+    pub(crate) fn from_core(output: mikrio_core::object::ObjectPage) -> Self {
+        Self {
             contents: output
                 .contents
                 .into_iter()
@@ -464,6 +470,6 @@ impl Store {
                 .collect(),
             is_truncated: output.next_continuation_token.is_some(),
             next_continuation_token: output.next_continuation_token,
-        })
+        }
     }
 }

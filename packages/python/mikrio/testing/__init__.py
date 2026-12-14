@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import threading
 from concurrent.futures import Future
 from types import TracebackType
@@ -20,6 +19,7 @@ from .._native import (
     S3TestError,
     Verification,
 )
+from .._s3 import create_client
 
 __all__ = [
     "Event",
@@ -44,44 +44,13 @@ class _ClientSettings(dict[str, str]):
 
 
 def _client(settings: dict[str, str], total_attempts: int | None) -> Any:
-    import boto3
-    from botocore.config import Config
-    from botocore.session import Session
-
     endpoint = settings["endpoint_url"]
     port = urlsplit(endpoint).port
 
     if not port or endpoint != f"http://127.0.0.1:{port}":
         raise ValueError("invalid fixture endpoint")
 
-    # Keep SDK defaults, excluding environment and shared profile providers.
-    # This must happen before boto3 first asks the session for its data loader.
-    session = Session(
-        session_vars={
-            name: (None, None, default, convert)
-            for name, (_, _, default, convert) in Session.SESSION_VARIABLES.items()
-        }
-    )
-
-    session.set_config_variable("config_file", os.devnull)
-    session.set_config_variable("credentials_file", os.devnull)
-    session.get_component("config_store").set_config_variable("s3", {})
-    session.get_component("config_store").set_config_variable("proxies_config", {})
-    options: dict[str, Any] = {}
-
-    if total_attempts is not None:
-        options["retries"] = {"mode": "standard", "total_max_attempts": total_attempts}
-
-    config = Config(
-        signature_version="s3v4",
-        s3={"addressing_style": "path"},
-        proxies={},
-        **options,
-    )
-
-    client = boto3.Session(botocore_session=session).client(
-        "s3", config=config, **settings
-    )
+    client = create_client(settings, total_attempts)
 
     def check_origin(request: Any, **kwargs: Any) -> None:
         if not request.url.startswith(endpoint + "/"):

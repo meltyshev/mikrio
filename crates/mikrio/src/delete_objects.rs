@@ -341,13 +341,7 @@ impl StorageError {
                     .map(|(index, item)| DeleteObjectProgress {
                         index,
                         key: item.key.as_str().into(),
-                        mutation_outcome: match item.outcome {
-                            mikrio_core::MutationOutcome::NotCommitted => {
-                                MutationOutcome::NotCommitted
-                            }
-                            mikrio_core::MutationOutcome::Committed => MutationOutcome::Committed,
-                            mikrio_core::MutationOutcome::Unknown => MutationOutcome::Unknown,
-                        },
+                        mutation_outcome: MutationOutcome::from_core(item.outcome),
                         error: item.failure.map(DeleteError::from_core),
                     })
                     .collect(),

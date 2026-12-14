@@ -17,11 +17,18 @@ import tempfile
 import threading
 import tomllib
 from pathlib import Path
+from typing import Any
 
 from tests.sdk.observations import observe
 from tools.artifacts import ROOT
-from tools.build import run
-from tools.native_runtime import runtime_from_build, stage_runtime
+from tools.build import host_target, run
+from tools.native_runtime import (
+    TARGETS,
+    retain_native,
+    runtime_from_build,
+    stage_runtime,
+)
+from tools.node_packages import native_manifest
 from tools.qualification import (
     check_diagnostics,
     count_attempts,
@@ -33,21 +40,15 @@ from tools.qualification import (
 from tools.test_bindings import isolated_environment
 
 
-def build_fixture(mode: str, offline: bool, release: bool) -> tuple[Path, Path]:
-    if mode == "stdio":
-        command = ["cargo", "build", "-p", "mikrio-cli", "--bin", "mikrio"]
-    else:
-        package = "mikrio" if mode in {"listener", "testing"} else "mikrio-http"
-        command = ["cargo", "test", "-p", package, "--no-run"]
-
-        if mode == "testing":
-            command += ["--features", "testing", "--test", "testing"]
-        elif mode == "listener":
-            command += ["--test", "listener_sdk"]
-        else:
-            command.append("--lib")
-
-    command += ["--locked", "--message-format=json-render-diagnostics"]
+def cargo_records(
+    arguments: list[str], *, offline: bool, release: bool = False
+) -> list[dict[str, Any]]:
+    command = [
+        "cargo",
+        *arguments,
+        "--locked",
+        "--message-format=json-render-diagnostics",
+    ]
 
     if offline:
         command.append("--offline")
@@ -56,7 +57,24 @@ def build_fixture(mode: str, offline: bool, release: bool) -> tuple[Path, Path]:
         command.append("--release")
 
     output = run(command)
-    records = [json.loads(line) for line in output.splitlines() if line.startswith("{")]
+    return [json.loads(line) for line in output.splitlines() if line.startswith("{")]
+
+
+def build_fixture(mode: str, offline: bool, release: bool) -> tuple[Path, Path]:
+    if mode == "stdio":
+        command = ["build", "-p", "mikrio-cli", "--bin", "mikrio"]
+    else:
+        package = "mikrio" if mode in {"listener", "testing"} else "mikrio-http"
+        command = ["test", "-p", package, "--no-run"]
+
+        if mode == "testing":
+            command += ["--features", "testing", "--test", "testing"]
+        elif mode == "listener":
+            command += ["--test", "listener_sdk"]
+        else:
+            command.append("--lib")
+
+    records = cargo_records(command, offline=offline, release=release)
     runtime = runtime_from_build(records)
     candidates = []
 
@@ -96,6 +114,150 @@ def node_suite(node: str, env: dict[str, str], suite: str, *, timeout: int) -> N
     )
 
 
+def test_embedded(node: str, offline: bool, release: bool) -> None:
+    """Run both SDKs through the CLI and the in-process transports."""
+
+    command = [
+        "build",
+        "-p",
+        "mikrio-python",
+        "-p",
+        "mikrio-node",
+        "-p",
+        "mikrio-cli",
+        "--features",
+        "s3-fixture",
+    ]
+
+    os.environ["PYO3_PYTHON"] = sys.executable
+    os.environ["PYO3_BUILD_EXTENSION_MODULE"] = "1"
+    records = cargo_records(command, offline=offline, release=release)
+    runtime = runtime_from_build(records)
+
+    def library(name: str) -> Path:
+        paths = [
+            Path(path)
+            for record in records
+            if record["reason"] == "compiler-artifact"
+            and record["target"]["name"] == name
+            for path in record["filenames"]
+            if path.endswith((".so", ".dylib", ".dll"))
+        ]
+
+        if len(paths) != 1:
+            raise ValueError(f"missing or ambiguous {name} fixture")
+
+        return paths[0]
+
+    with tempfile.TemporaryDirectory(prefix="mikrio-embedded-") as temporary:
+        directory = Path(temporary)
+        env = isolated_environment(directory)
+
+        (binary,) = [
+            Path(record["executable"])
+            for record in records
+            if record["reason"] == "compiler-artifact"
+            and record["target"]["name"] == "mikrio"
+            and record["executable"]
+        ]
+
+        (directory / "bin").mkdir()
+
+        launcher = retain_native(
+            binary, directory / "bin" / binary.name, runtime=runtime
+        )
+
+        for program, script in (
+            (sys.executable, "python/s3_run.py"),
+            (node, "node/s3-run.mjs"),
+        ):
+            for flags in (
+                (),
+                ("--write-mode", "write-back", "--no-worker"),
+                ("--write-mode", "write-back", "--offline"),
+            ):
+                subprocess.run(
+                    [
+                        str(launcher),
+                        "s3",
+                        "run",
+                        "launcher" if not flags else "outbox",
+                        *flags,
+                        "--bucket",
+                        "field-photos",
+                        "--region",
+                        "eu-west-1",
+                        "--expected-bucket-owner",
+                        "012345678901",
+                        "--",
+                        program,
+                        str(ROOT / "tests/sdk" / script),
+                        *flags,
+                    ],
+                    cwd=directory,
+                    env=env,
+                    check=True,
+                    timeout=60,
+                )
+
+        python = shutil.copytree(
+            ROOT / "packages/python/mikrio",
+            directory / "mikrio",
+            ignore=shutil.ignore_patterns(
+                "__pycache__", "*.so", "*.pyd", "*.dll", "*.dylib"
+            ),
+        )
+
+        extension = "_native.pyd" if os.name == "nt" else "_native.so"
+        retain_native(library("_native"), python / extension, runtime=runtime)
+
+        subprocess.run(
+            [sys.executable, str(ROOT / "tests/sdk/python/s3_store.py")],
+            cwd=directory,
+            env={**env, "PYTHONPATH": str(directory)},
+            check=True,
+            timeout=300,
+        )
+
+        dist = directory / "dist"
+
+        run(
+            [
+                node,
+                "node_modules/typescript-compiler/bin/tsc",
+                "-p",
+                "packages/node/tsconfig.json",
+                "--outDir",
+                str(dist),
+            ]
+        )
+
+        manifest = directory / "package.json"
+        shutil.copy2(ROOT / "packages/node/package.json", manifest)
+        package = json.loads(manifest.read_text(encoding="utf-8"))
+        host = host_target()
+        matrix = next(key for key, target in TARGETS.items() if target == host)
+        native = native_manifest(package["version"], matrix, package["engines"])
+        implementation = directory / "node_modules" / native["name"]
+        implementation.mkdir(parents=True)
+
+        (implementation / "package.json").write_text(
+            json.dumps(native), encoding="utf-8"
+        )
+
+        retain_native(
+            library("mikrio_node"), implementation / "mikrio.node", runtime=runtime
+        )
+
+        subprocess.run(
+            [node, str(ROOT / "tests/sdk/node/s3-store.mjs"), str(dist)],
+            cwd=directory,
+            env=env,
+            check=True,
+            timeout=300,
+        )
+
+
 def test_stdio(binary: Path, runtime: Path) -> None:
     with tempfile.TemporaryDirectory(prefix="mikrio-stdio-") as temporary:
         directory = Path(temporary).resolve()
@@ -117,23 +279,9 @@ def test_preview(
         env = isolated_environment(directory)
         manifest = ROOT / "tests/sdk/rust/Cargo.toml"
 
-        command = [
-            "cargo",
-            "build",
-            "--locked",
-            "--manifest-path",
-            str(manifest),
-            "--message-format=json-render-diagnostics",
-        ]
-
-        if offline:
-            command.append("--offline")
-
-        records = [
-            json.loads(line)
-            for line in run(command).splitlines()
-            if line.startswith("{")
-        ]
+        records = cargo_records(
+            ["build", "--manifest-path", str(manifest)], offline=offline
+        )
 
         (consumer,) = [
             Path(row["executable"]) for row in records if row.get("executable")
@@ -471,6 +619,7 @@ def main() -> None:
     parser.add_argument(
         "mode",
         choices=(
+            "embedded",
             "integrity",
             "phases",
             "storage",
@@ -530,6 +679,10 @@ def main() -> None:
         parser.error("--cli requires a Java, .NET or AWS CLI consumer")
 
     os.environ.setdefault("CARGO_INCREMENTAL", "0")
+
+    if arguments.mode == "embedded":
+        test_embedded(arguments.node, arguments.offline, arguments.release)
+        return
 
     binary, runtime = build_fixture(
         "stdio" if arguments.mode == "preview" else arguments.mode,

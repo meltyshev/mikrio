@@ -439,3 +439,30 @@ fn nt_result(status: i32) -> io::Result<()> {
         error.to_ne_bytes(),
     )))
 }
+
+#[cfg(feature = "s3")]
+pub(crate) fn volume(path: &Path) -> io::Result<(u64, u64)> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+
+    let path: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut available = 0;
+    let mut total = 0;
+
+    // SAFETY: The terminated path and distinct output words remain live for
+    // this synchronous call. The unused final output is optional.
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(
+            path.as_ptr(),
+            &raw mut available,
+            &raw mut total,
+            ptr::null_mut(),
+        )
+    };
+
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+
+    Ok((total, available))
+}

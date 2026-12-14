@@ -1,9 +1,17 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { Worker } from "node:worker_threads";
-import { HeadObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
+import {
+  GetObjectCommand,
+  HeadObjectCommand,
+  PutObjectCommand,
+  S3Client,
+} from "@aws-sdk/client-s3";
+import { S3Store } from "@mikrio/node";
 import { withS3Test, type Scenario } from "@mikrio/node/testing";
 import {
   client,
@@ -12,6 +20,39 @@ import {
   readback,
   service,
 } from "./scenario.mjs";
+
+await test("an S3 client rejects a foreign bucket before origin dispatch", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "mikrio-s3-"));
+
+  try {
+    await using store = await S3Store.open({
+      directory,
+      bucket: "field-photos",
+      region: "eu-west-1",
+      expectedBucketOwner: "012345678901",
+    });
+
+    const sdk = new S3Client(store.clientConfig());
+
+    try {
+      await assert.rejects(
+        sdk.send(
+          new GetObjectCommand({
+            Bucket: "another-bucket",
+            Key: "originals/4217.jpg",
+          }),
+        ),
+        { name: "AccessDenied" },
+      );
+
+      assert.equal((await store.getCacheStats()).remoteRequests, 0n);
+    } finally {
+      sdk.destroy();
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 async function readScenario(name: string): Promise<Scenario> {
   const input = await readFile(`scenarios/${name}.json`, "utf8");

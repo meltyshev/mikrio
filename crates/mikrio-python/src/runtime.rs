@@ -12,18 +12,14 @@ use crate::{before_mutation, host_error, native_error, uncertain_mutation};
 
 pub(super) const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
-pub(super) struct StoreOwner {
-    pub(super) store: Store,
+pub(super) struct StoreOwner<S = Store> {
+    pub(super) store: S,
     pub(super) runtime: Arc<HostRuntime>,
     pub(super) close: CloseGate,
 }
 
-impl StoreOwner {
-    pub(super) fn call<T, F>(
-        &self,
-        py: Python<'_>,
-        operation: impl FnOnce(Store) -> F,
-    ) -> PyResult<T>
+impl<S: Clone> StoreOwner<S> {
+    pub(super) fn call<T, F>(&self, py: Python<'_>, operation: impl FnOnce(S) -> F) -> PyResult<T>
     where
         F: Future<Output = Result<T, StorageError>> + Send + 'static,
         T: Send + 'static,
@@ -36,11 +32,7 @@ impl StoreOwner {
         wait(py, pending)?.map_err(|error| native_error(py, &error))
     }
 
-    pub(super) fn mutate<T, F>(
-        &self,
-        py: Python<'_>,
-        operation: impl FnOnce(Store) -> F,
-    ) -> PyResult<T>
+    pub(super) fn mutate<T, F>(&self, py: Python<'_>, operation: impl FnOnce(S) -> F) -> PyResult<T>
     where
         F: Future<Output = Result<T, StorageError>> + Send + 'static,
         T: Send + 'static,

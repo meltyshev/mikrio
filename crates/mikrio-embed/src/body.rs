@@ -104,7 +104,12 @@ pub fn split_get(output: GetObjectOutput) -> (HeadObjectOutput, Body) {
 }
 
 impl Body {
-    fn new(body: ObjectBody, length: u64) -> Self {
+    /// Transfer one response into the bounded host cursor.
+    ///
+    /// # Panics
+    /// Panics when called outside a Tokio runtime.
+    #[must_use]
+    pub fn new(body: ObjectBody, length: u64) -> Self {
         let (commands, receiver) = mpsc::channel(1);
         let (stop, stopped) = watch::channel(false);
         let remaining_bytes = Arc::new(AtomicU64::new(length));

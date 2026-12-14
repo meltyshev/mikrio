@@ -153,7 +153,7 @@ function listenOptions(value: unknown): ListenOptions {
 }
 
 export async function listen(
-  native: NativeStore,
+  native: Pick<NativeStore, "listen">,
   input: ListenOptions | undefined,
   options: CallOptions | undefined,
 ): Promise<Server> {

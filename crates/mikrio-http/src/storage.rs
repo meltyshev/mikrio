@@ -16,6 +16,8 @@ mod multipart;
 mod output;
 mod post;
 mod progress;
+#[cfg(feature = "s3")]
+pub(crate) mod s3;
 mod tagging;
 
 use std::sync::Arc;
@@ -449,7 +451,7 @@ impl s3s::S3 for Storage {
         let part_read = selected.is_part_read();
         let metadata = output::head(selected, checksums)?;
 
-        let mut response = S3Response::new(output::get(metadata, body::download(body)));
+        let mut response = S3Response::new(output::get(metadata, Some(body::download(body))));
 
         if part_read {
             response.status = Some(http::StatusCode::PARTIAL_CONTENT);

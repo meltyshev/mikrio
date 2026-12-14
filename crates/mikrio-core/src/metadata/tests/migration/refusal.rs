@@ -11,9 +11,10 @@ const DEFERRED_VIOLATION: &str = "
     INSERT INTO invalid_bootstrap_reference (owner) VALUES (2);";
 
 static INVALID_BOOTSTRAP: Registry = Registry {
+    is_s3: false,
     formats: &[Format {
         version: 1,
-        schema: &[DDL, DEFERRED_VIOLATION],
+        schema: &[LOCAL_DDL, DEFERRED_VIOLATION],
     }],
     transitions: &[],
     checkpoint: None,

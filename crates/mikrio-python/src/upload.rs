@@ -8,10 +8,8 @@ use pyo3::exceptions::{PyAttributeError, PyException, PyTypeError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyIterator};
 
-use crate::runtime::{StoreOwner, wait_mutation, wait_transfer};
-use crate::{
-    chain_cleanup_error, host_error, native_error, outputs, storage_error, uncertain_mutation,
-};
+use crate::runtime::{wait_mutation, wait_transfer};
+use crate::{chain_cleanup_error, host_error, native_error, storage_error, uncertain_mutation};
 
 enum Producer<'py> {
     Bytes,
@@ -151,60 +149,20 @@ fn byte_view<'py>(value: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
         .call_method1("cast", ("B",))
 }
 
-pub(crate) fn put<'py>(
+pub(crate) fn execute<'py, T: Send + 'static>(
     py: Python<'py>,
-    owner: &StoreOwner,
-    input: mikrio::PutObjectInput,
-    upload: Upload,
-    body: &Bound<'py, PyAny>,
-) -> PyResult<outputs::PutObjectOutput> {
-    let store = owner.store.clone();
-
-    execute(
-        py,
-        owner,
-        async move { store.put_object(input).await },
-        upload,
-        body,
-    )
-    .map(outputs::PutObjectOutput::from)
-}
-
-pub(crate) fn part<'py>(
-    py: Python<'py>,
-    owner: &StoreOwner,
-    input: mikrio::UploadPartInput,
-    upload: Upload,
-    body: &Bound<'py, PyAny>,
-) -> PyResult<crate::multipart::UploadPartOutput> {
-    let store = owner.store.clone();
-
-    let output = execute(
-        py,
-        owner,
-        async move { store.upload_part(input).await },
-        upload,
-        body,
-    )?;
-
-    Ok(crate::multipart::UploadPartOutput::new(&output))
-}
-
-fn execute<'py, T: Send + 'static>(
-    py: Python<'py>,
-    owner: &StoreOwner,
+    runtime: &std::sync::Arc<mikrio_embed::HostRuntime>,
     work: impl Future<Output = Result<T, mikrio::StorageError>> + Send + 'static,
     upload: Upload,
     body: &Bound<'py, PyAny>,
 ) -> PyResult<T> {
     let mut source = Source::new(body)?;
 
-    let pending = owner
-        .runtime
+    let pending = runtime
         .submit(work)
         .map_err(|error| crate::before_mutation(py, host_error(&error)))?;
 
-    let result = pump(py, owner, pending, upload, &mut source);
+    let result = pump(py, runtime, pending, upload, &mut source);
 
     if let Err(primary) = &result
         && let Err(cleanup) = source.finalize()
@@ -217,7 +175,7 @@ fn execute<'py, T: Send + 'static>(
 
 fn pump<'py, T: Send>(
     py: Python<'py>,
-    owner: &StoreOwner,
+    runtime: &mikrio_embed::HostRuntime,
     pending: Pending<Result<T, mikrio::StorageError>>,
     mut transfer: Upload,
     source: &mut Source<'py>,
@@ -225,7 +183,7 @@ fn pump<'py, T: Send>(
     // The admitted upload owns native consumption. Its bounded demand continuation
     // must progress even when every host operation slot belongs to an upload.
     loop {
-        let request = wait_transfer(py, &owner.runtime, transfer.next())
+        let request = wait_transfer(py, runtime, transfer.next())
             .map_err(|error| uncertain_mutation(py, error))?;
 
         let Some(request) = request else {

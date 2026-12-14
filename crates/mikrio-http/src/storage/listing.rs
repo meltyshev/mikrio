@@ -1,7 +1,9 @@
 //! Listing wire projection follows logical grouping and token selection in core.
 
 use mikrio_core::object::{BucketName, ListObjectsRequest, ObjectPageSize};
-use s3s::dto::{CommonPrefix, ListObjectsV2Input, ListObjectsV2Output, Object, ObjectStorageClass};
+use s3s::dto::{
+    CommonPrefix, EncodingType, ListObjectsV2Input, ListObjectsV2Output, Object, ObjectStorageClass,
+};
 use s3s::{S3Request, S3Response, S3Result, s3_error};
 
 use super::{Dispatch, Storage, identity, integrity, output};
@@ -12,7 +14,19 @@ pub(super) async fn objects(
 ) -> S3Result<S3Response<ListObjectsV2Output>> {
     let identity = identity(&request)?;
     integrity::Integrity::bodyless(&request)?;
-    let input = request.input;
+    let (operation, encoded) = object_request(&request)?;
+
+    let page = Dispatch::new(&request.extensions)
+        .run(storage.0.list_objects_v2_http(identity, operation))
+        .await?;
+
+    object_response(request.input, page, encoded)
+}
+
+pub(super) fn object_request(
+    request: &S3Request<ListObjectsV2Input>,
+) -> S3Result<(ListObjectsRequest, bool)> {
+    let input = &request.input;
 
     if input.fetch_owner == Some(true)
         // The codec collapses an empty optional header to absence.
@@ -22,11 +36,7 @@ pub(super) async fn objects(
         return Err(s3_error!(NotImplemented));
     }
 
-    let encoded = match input
-        .encoding_type
-        .as_ref()
-        .map(s3s::dto::EncodingType::as_str)
-    {
+    let encoded = match input.encoding_type.as_ref().map(EncodingType::as_str) {
         None => false,
         Some("url") => true,
         Some(_) => return Err(s3_error!(InvalidArgument)),
@@ -39,7 +49,7 @@ pub(super) async fn objects(
 
     let operation = ListObjectsRequest {
         bucket: BucketName::parse(&input.bucket).map_err(|_| s3_error!(InvalidBucketName))?,
-        expected_owner: input.expected_bucket_owner,
+        expected_owner: input.expected_bucket_owner.clone(),
         prefix: input.prefix.clone(),
         delimiter: input.delimiter.clone(),
         start_after: input.start_after.clone(),
@@ -47,9 +57,27 @@ pub(super) async fn objects(
         max_keys,
     };
 
-    let page = Dispatch::new(&request.extensions)
-        .run(storage.0.list_objects_v2_http(identity, operation))
-        .await?;
+    Ok((operation, encoded))
+}
+
+pub(super) fn object_response(
+    input: ListObjectsV2Input,
+    page: mikrio_core::object::ObjectPage,
+    encoded: bool,
+) -> S3Result<S3Response<ListObjectsV2Output>> {
+    let max_keys = input.max_keys.unwrap_or(1000);
+
+    // EncodingType applies to the whole page, including echoed filters.
+    let encoded = encoded
+        || page
+            .contents
+            .iter()
+            .map(|object| &object.key)
+            .chain(&page.common_prefixes)
+            .chain(&input.prefix)
+            .chain(&input.delimiter)
+            .chain(&input.start_after)
+            .any(|value| !output::xml_text(value));
 
     let encode = |value: String| {
         if encoded {
@@ -71,9 +99,7 @@ pub(super) async fn objects(
                 size: Some(i64::try_from(object.size).map_err(|_| s3_error!(InternalError))?),
                 e_tag: Some(object.etag.parse().map_err(|_| s3_error!(InternalError))?),
                 last_modified: Some(output::timestamp(object.last_modified)?),
-                storage_class: Some(ObjectStorageClass::from_static(
-                    ObjectStorageClass::STANDARD,
-                )),
+                storage_class: object.storage_class.map(ObjectStorageClass::from),
                 ..Object::default()
             })
         })
@@ -84,8 +110,8 @@ pub(super) async fn objects(
         prefix: Some(encode(input.prefix.unwrap_or_default())),
         delimiter: input.delimiter.map(encode),
         start_after: input.start_after.map(encode),
-        encoding_type: input.encoding_type,
-        max_keys: Some(i32::try_from(max_keys.get()).map_err(|_| s3_error!(InternalError))?),
+        encoding_type: encoded.then(|| EncodingType::from_static("url")),
+        max_keys: Some(max_keys),
         key_count: Some(key_count),
         contents: Some(contents),
         common_prefixes: Some(

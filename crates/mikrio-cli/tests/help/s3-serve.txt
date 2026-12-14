@@ -1,0 +1,36 @@
+Serve until shutdown and print private readiness credentials
+
+Usage: mikrio s3 serve [OPTIONS] --bucket <NAME> --region <REGION> --expected-bucket-owner <ACCOUNT> <DIR>
+
+Arguments:
+  <DIR>  Managed store directory
+
+Options:
+      --bucket <NAME>
+          Existing AWS S3 bucket
+      --json
+          Emit schema 1 JSON results and diagnostics
+      --region <REGION>
+          AWS signing region
+      --expected-bucket-owner <ACCOUNT>
+          Twelve-digit owner account
+      --capacity-bytes <SIZE>
+          Payload budget in bytes, KiB, MiB, GiB or TiB
+      --min-free-bytes <SIZE>
+          Free space floor in bytes, KiB, MiB, GiB or TiB
+      --freshness <POLICY>
+          Read validation (default strict) [possible values: strict, ttl, immutable]
+      --ttl-seconds <SECONDS>
+          Positive lifetime for ttl only
+      --write-mode <MODE>
+          Write acknowledgment (default write-through) [possible values: write-through, write-back]
+      --offline
+          Use only local data in an existing directory
+      --no-worker
+          Leave online write-back delivery to a separate worker
+      --profile <NAME>
+          AWS profile for the origin connection
+      --port <PORT>
+          Loopback port (default 0)
+  -h, --help
+          Print help

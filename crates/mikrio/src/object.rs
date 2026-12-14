@@ -51,6 +51,15 @@ pub struct DeleteObjectInput {
 }
 
 impl DeleteObjectInput {
+    pub(crate) fn into_core(self) -> (mikrio_core::object::ReadRequest, Option<String>) {
+        let (bucket, key) = self.object.into_core();
+
+        (
+            mikrio_core::object::ReadRequest::new(bucket, key, self.expected_bucket_owner),
+            self.if_match,
+        )
+    }
+
     /// Start a builder with the required literal identity.
     #[must_use]
     pub fn builder(bucket: impl Into<String>, key: impl Into<String>) -> DeleteObjectInputBuilder {
@@ -148,13 +157,10 @@ impl crate::Store {
         &self,
         input: DeleteObjectInput,
     ) -> Result<DeleteObjectOutput, StorageError> {
-        let (bucket, key) = input.object.into_core();
-
-        let request =
-            mikrio_core::object::ReadRequest::new(bucket, key, input.expected_bucket_owner);
+        let (request, condition) = input.into_core();
 
         self.connection
-            .delete_object(request, input.if_match)
+            .delete_object(request, condition)
             .await
             .map_err(StorageError::from_operation)?;
 

@@ -36,6 +36,7 @@ fn failed_open_waits_for_the_worker_before_removal() -> TestResult {
             path.clone(),
             Some("us-east-1".into()),
             crate::OpenMode::CreateIfMissing,
+            crate::initialize::Target::Local(&crate::metadata::migration::LOCAL_REGISTRY),
             Some(&mut fixture),
         )
         .await;

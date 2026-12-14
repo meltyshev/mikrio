@@ -5,6 +5,7 @@ use napi::bindgen_prelude::{PromiseRaw, Utf16String};
 use napi::{Env, Result};
 use napi_derive::napi;
 
+use crate::s3::NativeS3Store;
 use crate::values::try_to_string;
 use crate::{NativeCancellation, NativeStore, dispatch, host_error, native_error};
 
@@ -22,48 +23,23 @@ pub struct NativeListenOptions {
     pub credentials: Option<NativeCredentials>,
 }
 
-#[napi(object, object_from_js = false)]
-pub struct NativeServerInfo {
-    pub endpoint: String,
-    pub region: String,
-    pub access_key_id: String,
-    pub secret_access_key: String,
-}
-
-#[napi]
-pub struct NativeServer {
-    server: mikrio::Server,
-}
-
-#[napi]
-impl NativeStore {
-    /// Reserve and bind one listener through the facade.
-    ///
-    /// # Errors
-    /// Rejects invalid options, closed stores and exhausted host admission.
-    #[napi(catch_unwind)]
-    pub fn listen<'env>(
-        &self,
-        env: &'env Env,
-        input: NativeListenOptions,
-        cancellation: &NativeCancellation,
-    ) -> Result<PromiseRaw<'env, NativeServer>> {
+impl NativeListenOptions {
+    fn try_into_options(self, env: Env) -> Result<mikrio::ListenOptions> {
         let mut options = mikrio::ListenOptions::default();
 
-        if let Some(host) = input.host {
-            options = options.host(try_to_string(*env, &host)?);
+        if let Some(host) = self.host {
+            options = options.host(try_to_string(env, &host)?);
         }
 
-        if let Some(port) = input.port {
+        if let Some(port) = self.port {
             if !port.is_finite() || port.fract() != 0.0 || !(0.0..=65535.0).contains(&port) {
                 return Err(host_error(
-                    *env,
+                    env,
                     "InvalidArgument",
                     "port must be an integer between 0 and 65535",
                 ));
             }
 
-            // The checked integer envelope is exactly representable by u16.
             #[expect(
                 clippy::cast_possible_truncation,
                 clippy::cast_sign_loss,
@@ -75,30 +51,35 @@ impl NativeStore {
             options = options.port(port);
         }
 
-        if let Some(origin) = input.public_endpoint {
-            options = options.public_endpoint(try_to_string(*env, &origin)?);
+        if let Some(origin) = self.public_endpoint {
+            options = options.public_endpoint(try_to_string(env, &origin)?);
         }
 
-        if let Some(credentials) = input.credentials {
+        if let Some(credentials) = self.credentials {
             options = options.credentials(
                 mikrio::Credentials::new(
-                    try_to_string(*env, &credentials.access_key_id)?,
-                    try_to_string(*env, &credentials.secret_access_key)?,
+                    try_to_string(env, &credentials.access_key_id)?,
+                    try_to_string(env, &credentials.secret_access_key)?,
                 )
-                .map_err(|error| native_error(*env, &error))?,
+                .map_err(|error| native_error(env, &error))?,
             );
         }
 
-        let store = self.store.clone();
-
-        dispatch(
-            env,
-            cancellation,
-            false,
-            async move { store.listen(options).await },
-            |_env, server| Ok(NativeServer { server }),
-        )
+        Ok(options)
     }
+}
+
+#[napi(object, object_from_js = false)]
+pub struct NativeServerInfo {
+    pub endpoint: String,
+    pub region: String,
+    pub access_key_id: String,
+    pub secret_access_key: String,
+}
+
+#[napi]
+pub struct NativeServer {
+    pub(super) server: mikrio::Server,
 }
 
 #[napi]
@@ -150,3 +131,36 @@ impl NativeServer {
         )
     }
 }
+
+macro_rules! listener_methods {
+    ($store:ident) => {
+        #[napi]
+        impl $store {
+            /// Reserve and bind one listener through the facade.
+            ///
+            /// # Errors
+            /// Rejects invalid options, closed stores and exhausted host admission.
+            #[napi(catch_unwind)]
+            pub fn listen<'env>(
+                &self,
+                env: &'env Env,
+                input: NativeListenOptions,
+                cancellation: &NativeCancellation,
+            ) -> Result<PromiseRaw<'env, NativeServer>> {
+                let options = input.try_into_options(*env)?;
+                let store = self.store.clone();
+
+                dispatch(
+                    env,
+                    cancellation,
+                    false,
+                    async move { store.listen(options).await },
+                    |_env, server| Ok(NativeServer { server }),
+                )
+            }
+        }
+    };
+}
+
+listener_methods!(NativeStore);
+listener_methods!(NativeS3Store);

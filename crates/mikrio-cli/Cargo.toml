@@ -15,7 +15,7 @@ doc = false
 
 [dependencies]
 clap.workspace = true
-mikrio = { version = "=0.1.3", path = "../mikrio", features = ["testing"] }
+mikrio = { version = "=0.1.3", path = "../mikrio", features = ["s3", "testing"] }
 serde.workspace = true
 serde_json.workspace = true
 time.workspace = true

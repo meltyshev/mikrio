@@ -95,17 +95,17 @@ pub struct CreateRequest {
 
 /// Durable upload identity and its immutable checksum selection.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CreatedUpload {
-    pub upload_id: UploadId,
+pub struct CreatedUpload<Id = UploadId> {
+    pub upload_id: Id,
     pub checksum: MultipartChecksum,
 }
 
 /// Exact active upload identity; an ID never supplies authority by itself.
 #[derive(Clone)]
-pub struct UploadRequest {
+pub struct UploadRequest<Id = UploadId> {
     pub bucket: BucketName,
     pub key: ObjectKey,
-    pub upload_id: UploadId,
+    pub upload_id: Id,
     pub expected_owner: Option<String>,
 }
 
@@ -138,8 +138,8 @@ impl Default for PartPageSize {
 
 /// A numeric exclusive boundary; it need not identify a part that still exists.
 #[derive(Clone)]
-pub struct ListPartsRequest {
-    pub upload: UploadRequest,
+pub struct ListPartsRequest<Id = UploadId> {
+    pub upload: UploadRequest<Id>,
     pub part_number_marker: u32,
     pub max_parts: PartPageSize,
 }
@@ -212,28 +212,37 @@ impl PartRequest {
         &self,
         checksum: MultipartChecksum,
     ) -> Result<crate::integrity::PayloadVerifier, IntegrityError> {
-        let has_algorithm_mismatch = checksum.is_explicit()
-            && self
-                .checksum_algorithm
-                .is_some_and(|algorithm| algorithm != checksum.algorithm());
+        checksum.verifier(self.content_length, self.checksum_algorithm, self.expected)
+    }
+}
 
-        if has_algorithm_mismatch {
+impl MultipartChecksum {
+    pub(crate) fn verifier(
+        self,
+        length: Option<ByteLength>,
+        algorithm: Option<ChecksumAlgorithm>,
+        expected: ExpectedDigests,
+    ) -> Result<crate::integrity::PayloadVerifier, IntegrityError> {
+        if self.is_explicit() && algorithm.is_some_and(|value| value != self.algorithm()) {
             return Err(IntegrityError::AlgorithmMismatch);
         }
 
-        crate::integrity::PayloadVerifier::multipart(
-            self.content_length.map(ByteLength::get),
+        let transport = if self.is_explicit() {
+            None
+        } else {
+            algorithm.or_else(|| {
+                expected
+                    .checksum()
+                    .map(crate::integrity::Checksum::algorithm)
+            })
+        };
+
+        crate::integrity::PayloadVerifier::with_transport(
+            length.map(ByteLength::get),
             PART_MAX_BYTES,
-            checksum.algorithm(),
-            self.expected,
-            (!checksum.is_explicit())
-                .then_some(
-                    self.checksum_algorithm.or(self
-                        .expected
-                        .checksum()
-                        .map(crate::integrity::Checksum::algorithm)),
-                )
-                .flatten(),
+            self.algorithm(),
+            expected,
+            transport,
         )
     }
 }

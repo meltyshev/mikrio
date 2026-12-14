@@ -16,7 +16,7 @@ import {
 } from "./inputs.cjs";
 import { beforeMutation, StorageError } from "./errors.cjs";
 import { invoke } from "./calls.cjs";
-import { transfer } from "./upload.cjs";
+import { byteLength, transfer } from "./upload.cjs";
 
 function count(value: unknown): number {
   if (typeof value !== "number") {
@@ -226,7 +226,7 @@ function createMultipartUploadInput(
 }
 
 export async function createMultipartUpload(
-  native: NativeStore,
+  native: Pick<NativeStore, "createMultipartUpload">,
   input: Values.CreateMultipartUploadInput,
   options: CallOptions | undefined,
 ): Promise<Values.CreateMultipartUploadOutput> {
@@ -285,7 +285,7 @@ function uploadPartInput(value: unknown): Native.NativeUploadPartInput {
 }
 
 export async function uploadPart(
-  native: NativeStore,
+  native: Pick<NativeStore, "uploadPart">,
   input: Values.UploadPartInput,
   options: CallOptions | undefined,
 ): Promise<Values.UploadPartOutput> {
@@ -295,6 +295,7 @@ export async function uploadPart(
   try {
     fields = uploadPartInput(input);
     body = source(input.body);
+    fields.contentLength ??= byteLength(body);
   } catch (error: unknown) {
     throw beforeMutation(error);
   }
@@ -408,7 +409,7 @@ function completeMultipartUploadInput(
 }
 
 export async function completeMultipartUpload(
-  native: NativeStore,
+  native: Pick<NativeStore, "completeMultipartUpload">,
   input: Values.CompleteMultipartUploadInput,
   options: CallOptions | undefined,
 ): Promise<Values.CompleteMultipartUploadOutput> {
@@ -445,7 +446,7 @@ function abortMultipartUploadInput(
 }
 
 export async function abortMultipartUpload(
-  native: NativeStore,
+  native: Pick<NativeStore, "abortMultipartUpload">,
   input: Values.AbortMultipartUploadInput,
   options: CallOptions | undefined,
 ): Promise<Values.AbortMultipartUploadOutput> {
@@ -489,7 +490,7 @@ function listPartsInput(value: unknown): Native.NativeListPartsInput {
 }
 
 export async function listParts(
-  native: NativeStore,
+  native: Pick<NativeStore, "listParts">,
   input: Values.ListPartsInput,
   options: CallOptions | undefined,
 ): Promise<Values.ListPartsOutput> {
@@ -538,7 +539,7 @@ function listMultipartUploadsInput(
 }
 
 export async function listMultipartUploads(
-  native: NativeStore,
+  native: Pick<NativeStore, "listMultipartUploads">,
   input: Values.ListMultipartUploadsInput,
   options: CallOptions | undefined,
 ): Promise<Values.ListMultipartUploadsOutput> {

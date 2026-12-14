@@ -1,7 +1,7 @@
 //! Stream orchestration keeps payload I/O outside the metadata worker.
 
 use std::future::{Future, poll_fn};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::sync::Arc;
 use std::task::Poll;
@@ -20,7 +20,7 @@ use crate::{
 
 mod attributes;
 pub(super) mod copy;
-mod reader;
+pub(super) mod reader;
 pub(super) mod source;
 pub(super) mod write;
 
@@ -286,6 +286,35 @@ impl Connection {
 }
 
 impl Operation {
+    // The caller holds the shard guard for this immutable payload.
+    pub(super) fn open_payload(
+        &self,
+        path: &Path,
+        id: BlobId,
+        length: u64,
+    ) -> Result<std::fs::File, OperationError> {
+        let directory = self
+            .directory(path)?
+            .open_child("objects")?
+            .open_child(&format!("{:02x}", id.shard()))?;
+
+        let file = directory.open_file(&id.to_string()).map_err(|error| {
+            let failure = if error.kind() == std::io::ErrorKind::NotFound {
+                OperationFailure::StoreCorrupt
+            } else {
+                OperationFailure::IoError
+            };
+
+            OperationError::caused(failure, error)
+        })?;
+
+        if file.metadata()?.len() != length {
+            return Err(OperationError::new(OperationFailure::StoreCorrupt));
+        }
+
+        Ok(file)
+    }
+
     pub(super) async fn interrupted<T>(
         &self,
         future: impl Future<Output = T>,

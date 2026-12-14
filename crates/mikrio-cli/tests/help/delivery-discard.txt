@@ -1,0 +1,14 @@
+Abandon local custody without deleting any remote object
+
+Usage: mikrio delivery discard [OPTIONS] --delivery-id <ID> --sha256 <DIGEST> <DIR>
+
+Arguments:
+  <DIR>  Managed store directory
+
+Options:
+      --delivery-id <ID>  Exact delivery ID
+      --json              Emit schema 1 JSON results and diagnostics
+      --sha256 <DIGEST>   Full lowercase SHA-256 from the receipt
+  -h, --help              Print help
+
+This can destroy the last copy. The ID and key stay reserved.

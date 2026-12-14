@@ -23,20 +23,35 @@ pub enum GuardTarget {
     Store,
     /// One of the 256 first-byte blob shards.
     Shard(u8),
+    /// Exclusive ownership of outbound delivery in an S3 directory.
+    #[cfg(feature = "s3")]
+    Delivery,
 }
 
 impl GuardTarget {
     fn index(self) -> usize {
         match self {
             Self::Store => 256,
+            #[cfg(feature = "s3")]
+            Self::Delivery => 257,
             Self::Shard(shard) => usize::from(shard),
         }
     }
 
-    fn path(self, directory: &Path) -> PathBuf {
+    fn lock_name(self) -> String {
         match self {
-            Self::Store => directory.join(".mikrio.lock"),
-            Self::Shard(shard) => directory.join("locks").join(format!("{shard:02x}.lock")),
+            Self::Store => ".mikrio.lock".to_owned(),
+            Self::Shard(shard) => format!("{shard:02x}.lock"),
+            #[cfg(feature = "s3")]
+            Self::Delivery => "delivery.lock".to_owned(),
+        }
+    }
+
+    fn path(self, directory: &Path) -> PathBuf {
+        if self == Self::Store {
+            directory.join(self.lock_name())
+        } else {
+            directory.join("locks").join(self.lock_name())
         }
     }
 }
@@ -57,8 +72,8 @@ pub struct GuardManager(Arc<Inner>);
 struct Inner {
     directory: PathBuf,
     identity: platform::DirectoryIdentity,
-    // Weak slots retain no descriptor while idle; at most 257 are locked here.
-    holders: Mutex<[Weak<Lease>; 257]>,
+    // Idle slots hold no open descriptors.
+    holders: Mutex<[Weak<Lease>; 258]>,
 }
 
 struct Lease {
@@ -134,7 +149,7 @@ impl GuardManager {
 
         let path = target.path(&self.0.directory);
 
-        if matches!(target, GuardTarget::Shard(_))
+        if !matches!(target, GuardTarget::Store)
             && !self.0.directory.join("locks").symlink_metadata()?.is_dir()
         {
             return Err(io::Error::new(

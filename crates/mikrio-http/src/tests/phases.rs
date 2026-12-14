@@ -237,8 +237,9 @@ fn fixture_with_gate(
     Ok(PhaseFixture {
         runtime,
         service: Arc::new(Service {
+            offline: false,
             inner: builder.build(),
-            cors: cors::Cors::new(connection),
+            cors: Some(cors::Cors::new(connection)),
             public_endpoint: None,
             #[cfg(feature = "testing")]
             controller: None,

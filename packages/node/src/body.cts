@@ -1,10 +1,16 @@
 import { markAsUncloneable } from "node:worker_threads";
 import { Call } from "./calls.cjs";
 import { canceled, storageError, StorageError } from "./errors.cjs";
-import { byteBound } from "./inputs.cjs";
+import { byteBound, readInput, readOutput } from "./inputs.cjs";
 import type { CallOptions } from "./index.cjs";
-import type { NativeBody } from "./native.cjs";
-import type { ReadAllInput, ReadChunkInput } from "./values.cjs";
+import type { NativeBody, NativeStore, NativeS3Store } from "./native.cjs";
+import type { S3GetObjectOutput } from "./s3.cjs";
+import type {
+  GetObjectInput,
+  GetObjectOutput,
+  ReadAllInput,
+  ReadChunkInput,
+} from "./values.cjs";
 
 const CONSTRUCTOR_KEY = Symbol("ObjectBody constructor");
 const abandonedCalls = new FinalizationRegistry<Call>((call) => call.close());
@@ -163,4 +169,56 @@ export async function fromNative(
   }
 
   return body;
+}
+
+export function getObject(
+  native: NativeStore,
+  input: GetObjectInput,
+  options?: CallOptions,
+): Promise<GetObjectOutput>;
+export function getObject(
+  native: NativeS3Store,
+  input: GetObjectInput,
+  options?: CallOptions,
+): Promise<S3GetObjectOutput>;
+export async function getObject(
+  native: NativeStore | NativeS3Store,
+  input: GetObjectInput,
+  options?: CallOptions,
+): Promise<S3GetObjectOutput> {
+  const fields = readInput(input);
+  const call = new Call(options, false);
+  let selected: Awaited<ReturnType<NativeS3Store["getObject"]>> | undefined;
+
+  try {
+    selected = await native.getObject(fields, call.cancellation);
+    const facts = readOutput(selected.facts);
+    const body = await fromNative(selected.body, call);
+
+    return Object.freeze({ ...facts, body });
+  } catch (error: unknown) {
+    call.close();
+    const converted = storageError(error);
+
+    const primary =
+      converted instanceof StorageError &&
+      converted.code === "OperationCanceled" &&
+      call.signal?.aborted
+        ? canceled(call.signal)
+        : converted;
+
+    if (selected !== undefined) {
+      try {
+        await selected.body.close();
+      } catch (cleanup: unknown) {
+        throw new AggregateError(
+          [primary, storageError(cleanup)],
+          "GET cleanup failed",
+          { cause: cleanup },
+        );
+      }
+    }
+
+    throw primary;
+  }
 }

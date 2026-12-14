@@ -26,8 +26,11 @@ name = "python_stream_probe"
 path = "examples/stream_probe.rs"
 crate-type = ["cdylib"]
 
+[features]
+s3-fixture = []
+
 [dependencies]
-mikrio = { version = "=0.1.3", path = "../mikrio", features = ["testing"] }
+mikrio = { version = "=0.1.3", path = "../mikrio", features = ["s3", "testing"] }
 mikrio-embed = { version = "=0.1.3", path = "../mikrio-embed" }
 pyo3.workspace = true
 serde_json.workspace = true

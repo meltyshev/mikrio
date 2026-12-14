@@ -22,6 +22,8 @@ mod listener;
 mod python;
 #[path = "cli/runner.rs"]
 mod runner;
+#[path = "cli/s3.rs"]
+mod s3;
 #[path = "cli/stdio.rs"]
 mod stdio;
 #[path = "cli/support.rs"]
@@ -38,6 +40,25 @@ fn every_command_help_matches_the_reviewed_baseline() -> TestResult {
         ("", include_str!("help/root.txt")),
         ("init", include_str!("help/init.txt")),
         ("serve", include_str!("help/serve.txt")),
+        ("s3", include_str!("help/s3.txt")),
+        ("s3 run", include_str!("help/s3-run.txt")),
+        ("s3 serve", include_str!("help/s3-serve.txt")),
+        ("cache", include_str!("help/cache.txt")),
+        ("cache stats", include_str!("help/cache-stats.txt")),
+        ("cache pin", include_str!("help/cache-pin.txt")),
+        ("cache unpin", include_str!("help/cache-unpin.txt")),
+        ("cache evict", include_str!("help/cache-evict.txt")),
+        ("cache clear", include_str!("help/cache-clear.txt")),
+        ("delivery", include_str!("help/delivery.txt")),
+        ("delivery run", include_str!("help/delivery-run.txt")),
+        ("delivery list", include_str!("help/delivery-list.txt")),
+        ("delivery get", include_str!("help/delivery-get.txt")),
+        ("delivery retry", include_str!("help/delivery-retry.txt")),
+        (
+            "delivery discard",
+            include_str!("help/delivery-discard.txt"),
+        ),
+        ("delivery flush", include_str!("help/delivery-flush.txt")),
         ("test", include_str!("help/test.txt")),
         ("test run", include_str!("help/test-run.txt")),
         ("test stdio", include_str!("help/test-stdio.txt")),
