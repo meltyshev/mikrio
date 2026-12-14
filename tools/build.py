@@ -283,6 +283,17 @@ def build_windows_ffi(stage: Path, target: str, offline: bool) -> tuple[Path, Pa
     if not declared:
         raise ValueError("no C exports declared in mikrio.h")
 
+    # Git Bash can put its unrelated link.exe ahead of MSVC on PATH.
+    compiler = shutil.which("cl.exe")
+    if compiler is None:
+        raise FileNotFoundError(
+            "cl.exe not found on PATH. Use an x64 MSVC developer shell."
+        )
+
+    linker = Path(compiler).absolute().with_name("link.exe")
+    if not linker.is_file():
+        raise FileNotFoundError(f"MSVC linker not found at {linker}")
+
     definition = stage / "mikrio.def"
     definition.write_text(
         'LIBRARY "mikrio.dll"\nEXPORTS\n' + "\n".join(sorted(declared)) + "\n",
@@ -297,7 +308,7 @@ def build_windows_ffi(stage: Path, target: str, offline: bool) -> tuple[Path, Pa
 
     run(
         [
-            "link.exe",
+            str(linker),
             "/nologo",
             "/dll",
             "/machine:x64",

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -27,6 +28,13 @@ class WindowsExportTests(unittest.TestCase):
 
     def test_windows_link_uses_header_exports_and_checks_the_final_dll(self) -> None:
         target = "x86_64-pc-windows-msvc"
+        git = self.root / "Git" / "usr" / "bin"
+        msvc = self.root / "Visual Studio" / "bin"
+        git.mkdir(parents=True)
+        msvc.mkdir(parents=True)
+        for tool in (git / "link.exe", msvc / "cl.exe", msvc / "link.exe"):
+            tool.touch(mode=0o755)
+
         header = self.root / "include/mikrio.h"
         header.parent.mkdir()
         header.write_text(
@@ -61,6 +69,7 @@ class WindowsExportTests(unittest.TestCase):
         )
 
         with (
+            patch.dict(os.environ, PATH=os.pathsep.join((str(git), str(msvc)))),
             patch.object(build, "host_target", return_value=target),
             patch.object(
                 build,
@@ -79,7 +88,7 @@ class WindowsExportTests(unittest.TestCase):
         self.assertIn(f"--print=native-static-libs={libraries}", cargo)
         self.assertIn("--locked", cargo)
         self.assertIn("--offline", cargo)
-        self.assertEqual(linker[0], "link.exe")
+        self.assertEqual(linker[0], str(msvc / "link.exe"))
         self.assertIn(str(archive), linker)
         self.assertIn(f"@{libraries}", linker)
         self.assertIn(f"/libpath:{runtime.parent}", linker)
@@ -91,6 +100,27 @@ class WindowsExportTests(unittest.TestCase):
         )
         self.assertIn(f"/out:{self.dll}", linker)
         self.assertEqual(inspect, ["dumpbin.exe", "/nologo", "/exports", str(self.dll)])
+
+    def test_windows_link_requires_the_msvc_toolchain_before_building(self) -> None:
+        (self.root / "include").mkdir()
+        (self.root / "include/mikrio.h").write_text(
+            "void mikrio_v1_first(void);\n", encoding="utf-8"
+        )
+        for present, missing in (("link.exe", "cl.exe"), ("cl.exe", "link.exe")):
+            directory = self.root / present.removesuffix(".exe")
+            directory.mkdir()
+            (directory / present).touch(mode=0o755)
+            with (
+                self.subTest(missing=missing),
+                patch.dict(os.environ, PATH=str(directory)),
+                patch.object(build, "build_native") as build_native,
+                self.assertRaisesRegex(FileNotFoundError, missing),
+            ):
+                build.build_windows_ffi(
+                    self.root, "x86_64-pc-windows-msvc", offline=True
+                )
+
+            build_native.assert_not_called()
 
     def test_empty_header_fails_before_building(self) -> None:
         (self.root / "include").mkdir()
