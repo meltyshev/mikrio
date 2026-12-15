@@ -532,6 +532,47 @@ class QualificationTests(unittest.TestCase):
             with self.subTest(field=next(iter(change))), self.assertRaises(ValueError):
                 validate_measurement({**report, **change})
 
+    def test_junit_failures_report_only_test_methods_types_and_source_lines(
+        self,
+    ) -> None:
+        from tools.test_sdk import verify_invocations
+
+        setup = (
+            b"    MethodSource [className = 'UploadTest', methodName = 'synchronous', "
+            b"methodParameterTypes = 'private arguments']\n"
+            b"    => org.junit.jupiter.api.extension.ParameterResolutionException: private input\n"
+            b"       Suppressed: java.io.IOException: cleanup error\n"
+            b"         S3Extension$Fixture.close(S3Extension.java:109)\n"
+            b"     Caused by: java.io.IOException: private output\n"
+            b"       S3Extension$Fixture.command(S3Extension.java:76)\n"
+        )
+        upload = (
+            b"    MethodSource [className = 'UploadTest', methodName = 'asynchronous']\n"
+            b"    => org.opentest4j.AssertionFailedError: private object data\n"
+            b"       UploadTest.upload(UploadTest.java:44)\n"
+        )
+
+        with self.assertRaises(ValueError) as failed:
+            verify_invocations("java", setup + setup + upload, ROOT, returncode=1)
+
+        self.assertEqual(
+            str(failed.exception),
+            "java framework checks failed (exit 1)\n"
+            "UploadTest.synchronous ParameterResolutionException -> IOException at S3Extension.java:76\n"
+            "UploadTest.asynchronous AssertionFailedError at UploadTest.java:44",
+        )
+
+        for name in ("java", "dotnet"):
+            with self.subTest(name=name), self.assertRaises(ValueError) as failed:
+                verify_invocations(name, b"private launcher output", ROOT, returncode=2)
+
+            self.assertEqual(
+                str(failed.exception), f"{name} framework checks failed (exit 2)"
+            )
+
+            with self.assertRaisesRegex(ValueError, "private fixture data"):
+                verify_invocations(name, setup + b"secret-sentinel", ROOT, returncode=1)
+
     def test_framework_reports_require_each_invocation_and_zero_skips(self) -> None:
         from tools.test_sdk import verify_invocations
 

@@ -459,8 +459,56 @@ def verify_go_fixtures(output: bytes) -> int:
     return sum(count for _, count in observed)
 
 
-def verify_invocations(name: str, output: bytes, directory: Path) -> int:
+def junit_failures(output: bytes) -> list[str]:
+    """Keep SDK messages, test arguments and request data out of CI logs."""
+    source = b"MethodSource [className = 'UploadTest', methodName = '"
+    failures = []
+
+    for case in output.split(source)[1:]:
+        method = case.partition(b"'")[0]
+
+        if method not in {b"synchronous", b"asynchronous"}:
+            continue
+
+        errors = re.findall(
+            rb"^ +(?:=> |Caused by: )(?:[a-z]\w*\.)+([A-Z]\w{0,80}(?:Exception|Error))(?=:|\r?$)",
+            case,
+            re.MULTILINE,
+        )
+        failure = b"UploadTest." + method
+
+        if errors:
+            failure += b" " + b" -> ".join(errors)
+
+        # A suppressed cleanup error can precede the cause of the test failure.
+        for cause in reversed(case.split(b"Caused by: ")):
+            frame = re.search(
+                rb"^ +[\w$.]+\(((?:UploadTest|Consumer|Connection|S3Extension)\.java:\d{1,5})\)\r?$",
+                cause.partition(b"Suppressed: ")[0],
+                re.MULTILINE,
+            )
+
+            if frame:
+                failure += b" at " + frame[1]
+                break
+
+        failures.append(failure.decode("ascii"))
+
+    return list(dict.fromkeys(failures))
+
+
+def verify_invocations(
+    name: str, output: bytes, directory: Path, *, returncode: int = 0
+) -> int:
     check_diagnostics(output)
+
+    if returncode:
+        message = f"{name} framework checks failed (exit {returncode})"
+
+        if name == "java":
+            message = "\n".join([message, *junit_failures(output)])
+
+        raise ValueError(message)
 
     if name == "java":
         summaries = re.findall(rb"\[\s*(\d+) tests (\w+)\s*\]", output)
@@ -576,11 +624,11 @@ def test_client(name: str, cli: Path) -> None:
                     tests, cwd=directory, env=env, capture_output=True, timeout=300
                 )
 
-                if result.returncode:
-                    raise ValueError(f"{name} framework checks failed")
-
                 return verify_invocations(
-                    name, result.stdout + result.stderr, directory
+                    name,
+                    result.stdout + result.stderr,
+                    directory,
+                    returncode=result.returncode,
                 )
 
             entry, scenario = (
