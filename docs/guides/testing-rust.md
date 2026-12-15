@@ -41,4 +41,12 @@ and drops the client before closing the fixture. Keep the runtime alive until
 `close().await` finishes. If you move the executable,
 [include its SQLite library](../building.md#deploying-rust-applications).
 
+## Use the fixture in your project
+
+From your project's directory, add mikrio as a development dependency.
+
+```sh
+cargo add --dev mikrio --features testing
+```
+
 See [S3 failure scenarios](testing.md) for multipart uploads and lost replies.

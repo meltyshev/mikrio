@@ -387,8 +387,9 @@ AWS CLI 2.42.5 bundle. Check the
 [archive digests](../.github/actions/setup-clients/action.yaml). Gradle and
 NuGet verify locked dependencies and artifact hashes.
 
-Audit each JavaScript project before installing it. Jest depends on versions of
-`glob` and `minimatch` with open advisories. The fixes require incompatible
+Audit each JavaScript project before installing it. The
+[Jest test project](../tests/sdk/jest/pnpm-workspace.yaml) lists temporary
+exceptions for `glob` and `minimatch` because the fixes require incompatible
 major versions. Keep the upstream version ranges and require a passing audit.
 
 ```sh

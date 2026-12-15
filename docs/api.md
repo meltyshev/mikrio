@@ -173,7 +173,10 @@ immediately. Supply `content_length` / `contentLength` for streamed PUTs and
 parts. The native APIs infer it for byte buffers.
 
 When listing multipart uploads, S3 can omit the checksum algorithm, checksum
-type, or both. Local uploads always report both fields.
+type, or both. Check each field of `MultipartUploadSummary` independently. Rust
+returns an `Option` for each field. Missing values are `None` in Python and
+`undefined` in Node.js. C returns a `{NULL, 0}` span for a missing field. Local
+uploads always report both fields.
 
 S3 evaluates write conditions even when the cache is full. A successful write
 retires the previous cached response, leaving any pin intact. The next eligible

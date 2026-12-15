@@ -14,11 +14,12 @@ the managed-directory model.
 
 ## CLI
 
-Verify the archive for your platform against `SHA256SUMS`, then extract it into
-a new directory. Keep the executable, SQLite companion, runtime receipt, and
-notices together. Add that directory to `PATH`. A standalone `cargo install`
-does not deploy the required companion and is not the documented CLI
-installation route.
+Download the CLI archive for your platform from
+[GitHub Releases](https://github.com/meltyshev/mikrio/releases). Verify it
+against `SHA256SUMS`, then extract it into a new directory. Keep the executable,
+SQLite companion, runtime receipt, and notices together. Add that directory to
+`PATH`. A standalone `cargo install` does not deploy the required companion and
+is not the documented CLI installation route.
 
 ```sh
 mikrio init ./storage --bucket uploads --json
@@ -329,8 +330,8 @@ body-size, buffering, and timeout policies. Certificate and hostname
 verification must remain enabled.
 
 The [attachment example](../examples/node/attachments/README.md) shows the
-application workflow. Test browser behavior in your deployment; remote browser
-deployments have not been verified for 0.1.0.
+application workflow. The [browser tests](../SUPPORT.md#s3-testing-preview) run
+on loopback. Test the public origin, proxy, and CORS rules in your deployment.
 
 ## Backup and recovery
 

@@ -10,12 +10,10 @@ credentials, and temporary store.
 
 ## Install the packages
 
-[Build the Python wheel](../building.md#native-distributions) for your platform.
-From the repository root, install it and boto3 in a fresh virtual environment.
-Keep only the matching wheel in `dist/`.
+Install mikrio and boto3 in a fresh virtual environment.
 
 ```sh
-python -m pip install dist/mikrio-*.whl boto3==1.44.18
+python -m pip install mikrio boto3==1.44.18
 ```
 
 ## Test the upload

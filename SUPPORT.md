@@ -25,17 +25,19 @@ The distribution targets are:
 | Linux glibc x86_64 | `x86_64-unknown-linux-gnu`  | ext4              |
 | Windows x86_64     | `x86_64-pc-windows-msvc`    | NTFS              |
 
-Compatibility with macOS x86_64, Linux x86_64, and Windows x86_64 is expected
-but unverified for 0.1.0. Release notes list tested systems and minimum versions
-for the remaining targets. Cross-compilation alone does not establish runtime
-support.
+The [release checks](.github/workflows/checks.yaml) test the installed CLI, C
+library, Python wheel, and Node.js packages on each target. Linux builds use
+manylinux 2.28. Cross-compilation alone does not establish runtime support.
 
-The runtime matrix covers Node.js 22, 24, and 26 and standard CPython 3.13,
-3.14, and 3.15. Rust manifests require 1.96 or newer; the contributor toolchain
-is pinned in `rust-toolchain.toml`. Free-threaded Python, subinterpreters, PyPy,
-alternative JavaScript runtimes, musl, mobile systems, and a browser-hosted
-engine are outside this matrix. Package metadata may describe a broader binary
-compatibility floor than the runtimes exercised for a release.
+The runtime matrix covers standard CPython 3.13, 3.14, and 3.15. For Node.js 22,
+24, and 26, the minimum versions are 22.23.4, 24.22.1, and 26.12.1,
+respectively. Rust manifests require 1.96 or newer. The contributor toolchain is
+pinned in `rust-toolchain.toml`.
+
+Free-threaded Python, subinterpreters, PyPy, alternative JavaScript runtimes,
+musl, mobile systems, and a browser-hosted engine are outside this matrix.
+Package metadata may describe a broader binary compatibility floor than the
+runtimes exercised for a release.
 
 Use local storage on one host. Network shares, cloud-synchronized directories,
 and concurrent access from different hosts are unsupported. Successful opening

@@ -9,17 +9,15 @@ SHA-256 digest and shows how many bytes came from S3 and from disk.
 
 ## Install the packages
 
-[Build the Python wheel](../building.md#native-distributions) for your platform.
-From the repository root, install it and classic boto3 in a fresh virtual
-environment without `awscrt`. Keep only the matching wheel in `dist/`.
+Install mikrio and classic boto3 in a fresh virtual environment without
+`awscrt`.
 
 ```sh
-python -m pip install dist/mikrio-*.whl boto3==1.44.18
+python -m pip install mikrio boto3==1.44.18
 ```
 
 For the [offline listing](#list-local-objects-with-the-cli), also
-[build the CLI archive](../building.md#native-distributions) and
-[install it on your PATH](../operations.md#cli).
+[install the CLI](../operations.md#cli) for your platform.
 
 ## Prepare the download
 

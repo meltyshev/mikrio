@@ -48,7 +48,7 @@ rusqlite = { workspace = true, features = ["hooks"] }
 libc.workspace = true
 
 [build-dependencies]
-mikrio-build = { version = "=0.1.3", path = "../mikrio-build" }
+mikrio-build = { version = "=0.2.0", path = "../mikrio-build" }
 
 [lints]
 workspace = true

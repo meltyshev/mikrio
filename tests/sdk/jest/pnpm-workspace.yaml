@@ -1,5 +1,19 @@
 packages: []
 
+# Jest 30.5.2 and test-exclude 7.0.2 cannot use the patched major versions of
+# glob and minimatch. This private test project runs one file in a temporary
+# directory with no user-supplied patterns. Remove each exception when the
+# locked dependencies include the fix.
+audit:
+  ignore:
+    # glob 10.5.0 and 13.0.7
+    - GHSA-3g3m-2fjr-6pw4
+    - GHSA-c6wh-w8c3-cv3g
+    - GHSA-qxr8-q827-836c
+    # minimatch 9.0.9 and 10.2.6
+    - GHSA-c859-jr93-m5j4
+    - GHSA-g3hv-75wg-m249
+
 minimumReleaseAge: 4320
 minimumReleaseAgeIgnoreMissingTime: false
 minimumReleaseAgeStrict: true

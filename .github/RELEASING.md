@@ -38,32 +38,41 @@ storage format 1 do not change just because the package version changes.
 ## Updating the version
 
 `workspace.package.version` in the root `Cargo.toml` is authoritative. Rust
-packages and Python metadata inherit it; native npm manifests and CLI/C archive
-names derive from it during the build. Update the release metadata with:
+packages and Python metadata inherit it. Native npm manifests and CLI/C archive
+names derive from it during the build. Set the shell variable `version` to the
+intended `MAJOR.MINOR.PATCH` release, then update and check the metadata.
 
 ```sh
-python3 -m tools.version set 0.1.1
+python3 -m tools.version set "$version"
 python3 -m tools.version check
 python3 -m tools.version show
 ```
 
-Replace `0.1.1` with the intended `MAJOR.MINOR.PATCH` release. The command
-updates first-party versions and exact dependency pins without upgrading
-dependencies. Prerelease and build-metadata suffixes are not supported. Python
-inherits the Cargo version; the uv and pnpm locks need no version-only rewrite.
+The command updates first-party versions and exact dependency pins, including
+the Rust SDK test project, without upgrading dependencies. Prerelease and
+build-metadata suffixes are not supported. The uv and pnpm locks need no
+version-only rewrite.
 
 Verify that the locks remain valid:
 
 ```sh
 cargo metadata --locked --format-version 1
+cargo metadata --manifest-path tests/sdk/rust/Cargo.toml \
+  --locked --format-version 1
 uv lock --project packages/python --check
 pnpm install --frozen-lockfile
 ```
 
-Review the diff, add a [changelog entry](../CHANGELOG.md), and update support
-and compatibility claims. Leave historical entries, test-fixture versions,
-private example versions, and maintained dependency versions unchanged unless
-those components also changed. Rebuild affected archives and notices.
+Review the diff and add a [changelog entry](../CHANGELOG.md). Use the version
+without the `v` prefix as the heading. The workflow uses that section for the
+GitHub release notes. Links to `SUPPORT.md` and files in `docs/` point to the
+release tag.
+
+Review the installation guides and update support and compatibility claims. The
+documentation site deploys on a push to `main`. Leave historical entries,
+test-fixture versions, private example versions, and maintained dependency
+versions unchanged unless those components also changed. Rebuild affected
+archives and notices.
 
 ## Build and inspect
 
@@ -71,6 +80,10 @@ Use a clean, reviewed source commit and locked inputs. Run the checks in the
 [build guide](../docs/building.md), including installed-consumer tests and
 dependency audits. Record tested platforms and known limitations in the release
 notes.
+
+Run `pnpm --dir tests/sdk/jest audit` before starting a release. Only the weekly
+and complete release checks include this
+[framework audit](../docs/building.md#framework-and-browser-consumers).
 
 Build the source crates, Python sdist and wheels, Node.js wrapper and five
 native packages, and CLI/C archives for the five distribution targets. The

@@ -10,17 +10,15 @@ the current worker.
 
 ## Install the packages
 
-Use Node.js 26 and [build the npm packages](../building.md#native-distributions)
-for your platform. Keep only the wrapper and its matching native package in
-`dist/`. From the repository root, install both archives and the AWS SDK in a
-fresh project.
+Use Node.js 26. Install mikrio and the AWS SDK in a fresh project. Leave
+optional dependencies enabled so npm installs the native package for your
+platform.
 
 ```sh
-archives="$PWD/dist"
 cd "$(mktemp -d)"
 npm init -y
-npm install --save-dev --save-exact --ignore-scripts --omit=optional \
-  "$archives"/mikrio-node-*.tgz @aws-sdk/client-s3@3.1185.0
+npm install --save-dev --save-exact --ignore-scripts \
+  @mikrio/node @aws-sdk/client-s3@3.1185.0
 ```
 
 ## Test the upload

@@ -11,21 +11,17 @@ program before uploading it.
 
 ## Install the packages
 
-Use Node.js 26 and [build the npm packages](../building.md#native-distributions)
-for your platform. To deliver the note to S3, also build the CLI archive and
-[install it on your PATH](../operations.md#cli).
-
-Check that the only npm archives in `dist/` are the wrapper and its matching
-native package. From the repository root, install both archives and the AWS SDK
-in a new private directory.
+Use Node.js 26. Install mikrio and the AWS SDK in a new private directory. Leave
+optional dependencies enabled so npm installs the native package for your
+platform. To deliver the note to S3, also
+[install the CLI](../operations.md#cli).
 
 ```sh
-archives="$PWD/dist"
 mkdir -m 700 "$HOME/field-notes"
 cd "$HOME/field-notes"
 npm init -y
-npm install --save-exact --ignore-scripts --omit=optional \
-  "$archives"/mikrio-node-*.tgz @aws-sdk/client-s3@3.1185.0
+npm install --save-exact --ignore-scripts \
+  @mikrio/node @aws-sdk/client-s3@3.1185.0
 ```
 
 ## Save and read the note

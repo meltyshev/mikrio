@@ -10,11 +10,11 @@ expected requests when it exits.
 
 ## Prepare the upload
 
-[Build the CLI archive](../building.md#native-distributions) and
-[install it on your PATH](../operations.md#cli). In a fresh virtual environment,
-install boto3 and save [`retry.json`](../../examples/scenarios/retry.json) in
-the working directory. This [scenario](testing.md#retry-an-upload) creates the
-`photos` bucket and rejects the first PUT to `cover.jpg`.
+[Install the CLI](../operations.md#cli) for your platform. In a fresh virtual
+environment, install boto3 and save
+[`retry.json`](../../examples/scenarios/retry.json) in the working directory.
+This [scenario](testing.md#retry-an-upload) creates the `photos` bucket and
+rejects the first PUT to `cover.jpg`.
 
 ```sh
 python -m pip install boto3==1.44.18
