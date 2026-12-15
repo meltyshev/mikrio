@@ -76,6 +76,49 @@ def count_attempts(directory: Path, names: list[str], expected: int) -> int:
     return sum(counts.values())
 
 
+def node_failure(test: str, output: bytes) -> str:
+    """Report the first failing TAP assertion without printing fixture data."""
+    filename = Path(test).name
+
+    if not re.fullmatch(r"[a-z-]+(?:\.test)?\.mjs", filename):
+        return ""
+
+    report = output.replace(b"\r\n", b"\n").partition(b"\nnot ok ")[2]
+    failure = report.partition(b"\n  ...")[0]
+    stack = failure.partition(b"\n  stack: |-")[2]
+    frame = re.search(
+        rb"/" + re.escape(filename.encode()) + rb":(\d{1,5}):\d+\)?$",
+        stack,
+        re.MULTILINE,
+    )
+    detail = filename
+
+    if frame:
+        detail += f":{int(frame[1])}"
+
+    error = re.search(
+        rb"^  name: '(AssertionError|TypeError|RangeError|Error)'$",
+        failure,
+        re.MULTILINE,
+    )
+
+    if error:
+        detail += " " + error[1].decode("ascii")
+
+    # Other assertions can compare private object data, including numbers.
+    if b"\n  error: |-\n    Unexpected HTTP status\n" in failure:
+        status = re.search(
+            rb"^  expected: ([1-5]\d\d)\n  actual: ([1-5]\d\d)$",
+            failure,
+            re.MULTILINE,
+        )
+
+        if status:
+            detail += f" (expected HTTP {int(status[1])}, got {int(status[2])})"
+
+    return detail
+
+
 def run_sdk_tests(
     command: list[str],
     directory: Path,
@@ -95,7 +138,12 @@ def run_sdk_tests(
     check_diagnostics(output)
 
     if completed.returncode:
-        raise ValueError(f"{runner} SDK checks failed")
+        message = f"{runner} SDK checks failed (exit {completed.returncode})"
+
+        if runner == "node" and (detail := node_failure(command[-1], completed.stdout)):
+            message += f"\n{detail}"
+
+        raise ValueError(message)
 
     # Each invocation runs one suite with the reporter selected by its caller.
     summaries = {

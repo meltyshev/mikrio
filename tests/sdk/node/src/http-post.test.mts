@@ -39,10 +39,10 @@ await test("JavaScript SDK forms retain exact fields checksums replay and native
     })),
   });
 
-  const send = async (
+  const request = (
     form: typeof durable,
     body: Uint8Array<ArrayBuffer>,
-  ): Promise<Response> => {
+  ): Request => {
     const formBody = new FormData();
 
     for (const [name, value] of Object.entries(form.fields)) {
@@ -51,16 +51,16 @@ await test("JavaScript SDK forms retain exact fields checksums replay and native
 
     formBody.append("file", new Blob([body]), "ignored.bin");
 
-    return fetch(form.url, {
+    return new Request(form.url, {
       method: "POST",
       body: formBody,
       redirect: "manual",
     });
   };
 
-  const response = await send(durable, payload);
+  const response = await fetch(request(durable, payload));
   await response.arrayBuffer();
-  assert.equal(response.status, 204);
+  assert.equal(response.status, 204, "Unexpected HTTP status");
 
   const form = await createPresignedPost(s3, {
     ...target,
@@ -74,9 +74,9 @@ await test("JavaScript SDK forms retain exact fields checksums replay and native
   });
 
   for (const content of ["", "first", "replay"]) {
-    const response = await send(form, Buffer.from(content));
+    const response = await fetch(request(form, Buffer.from(content)));
     const xml = await response.text();
-    assert.equal(response.status, 201);
+    assert.equal(response.status, 201, "Unexpected HTTP status");
     assert.match(xml, /<PostResponse/);
     assert.ok(xml.includes(target.Key));
     const object = await s3.send(new GetObjectCommand(target));
@@ -85,9 +85,13 @@ await test("JavaScript SDK forms retain exact fields checksums replay and native
   }
 
   form.fields["Content-Type"] = "tampered";
-  const denied = await send(form, Buffer.from("bad"));
+  const invalid = request(form, Buffer.from("bad"));
+
+  // The server can reject the fields before reading the file. Buffer this small
+  // form so a late write cannot hide the 400 response behind an EPIPE error.
+  const denied = await fetch(invalid, { body: await invalid.arrayBuffer() });
   const rejectedBody = await denied.text();
-  assert.equal(denied.status, 400);
+  assert.equal(denied.status, 400, "Unexpected HTTP status");
   assert.match(rejectedBody, /InvalidPolicyDocument/);
   const preserved = await s3.send(new GetObjectCommand(target));
   assert.equal(await preserved.Body?.transformToString(), "replay");

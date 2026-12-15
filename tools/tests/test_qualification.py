@@ -259,6 +259,47 @@ class QualificationTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     run_sdk_tests(["test"], ROOT, {}, runner)
 
+    def test_node_failure_keeps_only_the_test_location_and_http_status(self) -> None:
+        from tools.qualification import run_sdk_tests
+
+        command = ["node", "--test", "--test-reporter=tap", "dist/http-post.test.mjs"]
+        report = (
+            b"TAP version 13\nnot ok 1 - private test name\n  ---\n"
+            b"  location: '/private/dist/http-post.test.mjs:7:1'\n"
+            b"  error: |-\n    Unexpected HTTP status\n    private response\n"
+            b"  code: 'ERR_ASSERTION'\n  name: 'AssertionError'\n"
+            b"  expected: 204\n  actual: 403\n  operator: 'strictEqual'\n"
+            b"  stack: |-\n    TestContext.<anonymous> (file:///private/dist/http-post.test.mjs:48:12)\n"
+            b"  ...\n"
+        )
+        child = subprocess.CompletedProcess(command, 1, report, b"private stderr")
+        message = "node SDK checks failed (exit 1)\nhttp-post.test.mjs"
+
+        with patch("tools.qualification.subprocess.run", return_value=child):
+            for output, detail in (
+                (report, ":48 AssertionError (expected HTTP 204, got 403)"),
+                (
+                    report.replace(b"Unexpected HTTP status", b"private data") + report,
+                    ":48 AssertionError",
+                ),
+                (report.replace(b"403", b"'private object'"), ":48 AssertionError"),
+                (b"private launcher output", ""),
+            ):
+                child.stdout = output
+
+                with (
+                    self.subTest(detail=detail),
+                    self.assertRaises(ValueError) as failed,
+                ):
+                    run_sdk_tests(command, ROOT, {}, "node")
+
+                self.assertEqual(str(failed.exception), message + detail)
+
+            child.stderr = b"secret-sentinel"
+
+            with self.assertRaisesRegex(ValueError, "private fixture data"):
+                run_sdk_tests(command, ROOT, {}, "node")
+
     def test_failed_checks_record_only_controlled_outcomes_and_still_raise(
         self,
     ) -> None:

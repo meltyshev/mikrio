@@ -404,7 +404,17 @@ jobs:
           done
           pnpm --dir tests/sdk/browser exec playwright install --only-shell chromium
 
-          gradle --no-daemon -p tests/sdk/java consumer
+          # Shared runners can hit Maven Central's rate limit on a cold cache.
+          java_consumer=(gradle --no-daemon -p tests/sdk/java consumer)
+          set -o pipefail
+          if ! "${java_consumer[@]}" 2>&1 | tee "$RUNNER_TEMP/gradle.log"; then
+            grep -Fq 'https://repo.maven.apache.org/maven2/' "$RUNNER_TEMP/gradle.log" || exit 1
+            grep -Fq 'Received status code 429 from server' "$RUNNER_TEMP/gradle.log" || exit 1
+            echo "Maven Central rate limit reached. Retrying once in 60 seconds."
+            sleep 60
+            "${java_consumer[@]}"
+          fi
+
           (cd tests/sdk/dotnet && dotnet restore --locked-mode && dotnet build --configuration Release --no-restore)
           dotnet format tests/sdk/dotnet --no-restore --verify-no-changes
           tar -xzf dist/mikrio-cli-*.tar.gz -C "$RUNNER_TEMP"
