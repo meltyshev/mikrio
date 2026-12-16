@@ -5,16 +5,17 @@
 - `S3Store` [caches reads](docs/guides/s3-cache.md) from an AWS S3 bucket and
   lets applications pin objects for offline use. Existing S3 clients can use the
   same cache through [`mikrio s3 run`](docs/operations.md#s3-connections).
-- Write-back mode [queues uploads](docs/guides/offline-upload.md) to new keys
+- [Write-back mode](docs/guides/offline-upload.md) queues uploads to new keys
   even when offline. A successful write saves the object locally. The receipt
-  shows `Confirmed` after delivery to S3.
+  shows `Confirmed` once a [delivery worker](docs/operations.md#delivery-worker)
+  uploads it to S3.
 - The checksum algorithm and type in
   [`MultipartUploadSummary`](docs/api.md#write-through) are now optional because
   S3 can omit either field. Local uploads still report both.
-- Experimental [S3 testing](docs/guides/testing.md) gives each test a disposable
-  S3 endpoint in Rust, Python, Node.js, or the CLI. Tests can reject or delay
-  requests, drop the reply to a successful write, and check which requests
-  reached the listener.
+- Rust, Python, Node.js, and the CLI now offer
+  [experimental S3 test fixtures](docs/guides/testing.md). Each test gets its
+  own endpoint and can reject or delay requests, simulate a lost reply after a
+  successful write, and check which requests reached the listener.
 - Disposable fixtures accept signed chunks up to 128 KiB. Ordinary listeners
   retain the 64 KiB limit.
 
