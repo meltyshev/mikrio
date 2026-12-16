@@ -537,6 +537,28 @@ def verify_invocations(
     return count_attempts(directory, ["transfer"], 1)
 
 
+def java_commands(consumer: Path) -> tuple[list[str], list[str]]:
+    """Build the SDK consumer and JUnit commands with the same JVM options."""
+    # The fixture binds 127.0.0.1. The macOS sandbox can reject IPv4-mapped
+    # IPv6 connections even when it allows IPv4 loopback.
+    base = [
+        "java",
+        "-Djava.net.preferIPv4Stack=true",
+        "-cp",
+        f"{consumer}{os.pathsep}{consumer}/*",
+    ]
+    tests = [
+        *base,
+        "org.junit.platform.console.ConsoleLauncher",
+        "execute",
+        "--select-class=UploadTest",
+        "--fail-if-no-tests",
+        "--disable-ansi-colors",
+    ]
+
+    return [*base, "Consumer"], tests
+
+
 def test_client(name: str, cli: Path) -> None:
     with tempfile.TemporaryDirectory(prefix="mikrio-client-") as work:
         directory = Path(work).resolve()
@@ -559,8 +581,7 @@ def test_client(name: str, cli: Path) -> None:
 
         if name == "java":
             consumer = shutil.copytree(project / "build/consumer", directory / "java")
-            base = ["java", "-cp", f"{consumer}{os.pathsep}{consumer}/*"]
-            command = [*base, "Consumer"]
+            command, tests = java_commands(consumer)
 
             (jar,) = consumer.glob("s3-[0-9]*.jar")
             sdk = jar.stem.removeprefix("s3-")
@@ -570,15 +591,6 @@ def test_client(name: str, cli: Path) -> None:
             runtime = subprocess.check_output(
                 ["java", "--version"], env=env, encoding="ascii"
             ).split()[1]
-
-            tests = [
-                *base,
-                "org.junit.platform.console.ConsoleLauncher",
-                "execute",
-                "--select-class=UploadTest",
-                "--fail-if-no-tests",
-                "--disable-ansi-colors",
-            ]
         elif name == "dotnet":
             consumer = shutil.copytree(
                 project / "bin/Release/net10.0", directory / "dotnet"

@@ -573,6 +573,19 @@ class QualificationTests(unittest.TestCase):
             with self.subTest(field=next(iter(change))), self.assertRaises(ValueError):
                 validate_measurement({**report, **change})
 
+    def test_java_consumer_and_junit_use_ipv4_loopback(self) -> None:
+        from tools.test_sdk import java_commands
+
+        consumer, junit = java_commands(Path("java"))
+
+        for command, main in (
+            (consumer, "Consumer"),
+            (junit, "org.junit.platform.console.ConsoleLauncher"),
+        ):
+            with self.subTest(main=main):
+                options = command[1 : command.index(main)]
+                self.assertIn("-Djava.net.preferIPv4Stack=true", options)
+
     def test_junit_failures_report_only_test_methods_types_and_source_lines(
         self,
     ) -> None:
