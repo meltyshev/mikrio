@@ -628,7 +628,7 @@ def validate_measurement(report: dict[str, Any]) -> None:
     if not isinstance(pairs, list) or len(pairs) != 5:
         raise ValueError("missing paired throughput runs")
 
-    changes = []
+    ratios = []
 
     for pair in pairs:
         if (
@@ -638,12 +638,11 @@ def validate_measurement(report: dict[str, Any]) -> None:
         ):
             raise ValueError("invalid listener throughput")
 
-        changes.append(100 * (1 - pair["candidate"] / pair["baseline"]))
+        ratios.append(pair["candidate"] / pair["baseline"])
 
-    if (
-        not finite(report["median_regression_percent"])
-        or statistics.median(changes) != report["median_regression_percent"]
-    ):
+    median_ratio = statistics.median(ratios)
+    regression = report["median_regression_percent"]
+    if not finite(regression) or 100 * (1 - median_ratio) != regression:
         raise ValueError("incorrect median throughput regression")
 
     if not isinstance(cycles, dict) or cycles.keys() != {
@@ -689,14 +688,25 @@ def validate_measurement(report: dict[str, Any]) -> None:
         ):
             raise ValueError("growing fixture resource count")
 
-    if (
-        cycles["warm_ms"]["p95"] >= 500
-        or cycles["cold_ms"]["p95"] >= 2000
-        or report["additional_rss_kib"] >= 32 * 1024
-        or statistics.median(pair["candidate"] / pair["baseline"] for pair in pairs)
-        < 0.95
-    ):
-        raise BudgetExceeded("reference budget requires review")
+    exceeded = []
+
+    for entry, limit in (("warm", 500), ("cold", 2000)):
+        p95 = cycles[f"{entry}_ms"]["p95"]
+        if p95 >= limit:
+            exceeded.append(f"{entry} startup p95 {p95:.2f} ms (required < {limit} ms)")
+
+    additional = report["additional_rss_kib"]
+    if additional >= 32 * 1024:
+        exceeded.append(
+            f"additional stream RSS {additional / 1024:.2f} MiB (required < 32 MiB)"
+        )
+
+    # Compare the ratio directly so exactly 95% of baseline still passes.
+    if median_ratio < 0.95:
+        exceeded.append(f"median throughput regression {regression:.2f}% (limit 5%)")
+
+    if exceeded:
+        raise BudgetExceeded("reference budget requires review\n" + "\n".join(exceeded))
 
 
 def main() -> None:

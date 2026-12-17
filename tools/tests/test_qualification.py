@@ -500,7 +500,7 @@ class QualificationTests(unittest.TestCase):
 
     def test_reference_evidence_requires_measured_values(self) -> None:
         from tools.measure_preview import BASELINE
-        from tools.qualification import validate_measurement
+        from tools.qualification import BudgetExceeded, validate_measurement
 
         cycles = dict(
             warm_ms={"p50": 1, "p95": 2},
@@ -544,6 +544,34 @@ class QualificationTests(unittest.TestCase):
             )
         )
 
+        with self.assertRaises(BudgetExceeded) as failed:
+            validate_measurement(
+                dict(
+                    report,
+                    cycles=dict(
+                        cycles,
+                        warm_ms={"p50": 1, "p95": 500},
+                        cold_ms={"p50": 1, "p95": 2000},
+                    ),
+                    rss_kib=[100, 32868],
+                    additional_rss_kib=32768,
+                    paired_operations_per_second=[
+                        dict(baseline=100, candidate=rate)
+                        for rate in (120, 94, 90, 100, 80)
+                    ],
+                    median_regression_percent=100 * (1 - 94 / 100),
+                )
+            )
+
+        self.assertEqual(
+            str(failed.exception),
+            "reference budget requires review\n"
+            "warm startup p95 500.00 ms (required < 500 ms)\n"
+            "cold startup p95 2000.00 ms (required < 2000 ms)\n"
+            "additional stream RSS 32.00 MiB (required < 32 MiB)\n"
+            "median throughput regression 6.00% (limit 5%)",
+        )
+
         changes: list[dict[str, object]] = [
             {"stream_mib": [16.0, 256.0]},
             {"rss_kib": []},
@@ -555,6 +583,7 @@ class QualificationTests(unittest.TestCase):
                 "paired_operations_per_second": [dict(baseline=50, candidate=25)] * 5,
                 "median_regression_percent": 50,
             },
+            {"median_regression_percent": 1},
             {"cycles": {"residual": [{}] * 101}},
             {
                 "cycles": {

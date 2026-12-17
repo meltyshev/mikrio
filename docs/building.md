@@ -455,13 +455,15 @@ python3 -m tools.measure_preview --python "$python" \
 ```
 
 The report covers 100 startup and shutdown cycles, peak RSS for 16 MiB and 256
-MiB streams, and five paired throughput runs against the baseline. Both
-listeners use release builds and the same signed PUT and GET workload.
+MiB streams, and five paired throughput runs. Each run compares the baseline and
+candidate release builds using 1,000 signed PUTs per listener. A signed GET
+after each PUT verifies the 64 KiB payload.
 
 The 95th percentile for startup must stay below 500 ms for a warm embedded
 fixture and 2 seconds for the CLI. Check for growing resource counts, an RSS
 increase of 32 MiB or more, and a median throughput regression above 5%. Keep
-failed measurements for investigation.
+failed measurements for investigation. In GitHub Actions, download the
+`preview-performance` artifact and compare the five pairs in `performance.json`.
 
 ## Deploying Rust applications
 

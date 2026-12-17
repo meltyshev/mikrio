@@ -202,9 +202,12 @@ def throughput(binary: str) -> float:
                 sdk.meta.events.register("before-send.s3", check_origin)
                 target = {"Bucket": "photos", "Key": "load"}
                 payload = bytes(65536)
+
+                # Longer samples reduce the effect of brief stalls on shared runners.
+                iterations = 1000
                 start = time.monotonic()
 
-                for _ in range(100):
+                for _ in range(iterations):
                     sdk.put_object(**target, Body=payload)
                     result = sdk.get_object(**target)
 
@@ -212,7 +215,7 @@ def throughput(binary: str) -> float:
                         if response.read() != payload:
                             raise ValueError("incorrect listener readback")
 
-                rate = 200 / (time.monotonic() - start)
+                rate = 2 * iterations / (time.monotonic() - start)
 
             child.communicate("\n", timeout=30)
             assert child.returncode == 0
