@@ -321,6 +321,15 @@ fn exchange(
     service: &Service,
     request: &[u8],
 ) -> Result<(String, std::io::Result<()>), Box<dyn std::error::Error>> {
+    exchange_with_timeout(runtime, service, request, Duration::from_secs(10))
+}
+
+fn exchange_with_timeout(
+    runtime: &tokio::runtime::Runtime,
+    service: &Service,
+    request: &[u8],
+    timeout: Duration,
+) -> Result<(String, std::io::Result<()>), Box<dyn std::error::Error>> {
     runtime.block_on(async {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?;
@@ -338,11 +347,8 @@ fn exchange(
             service.serve(socket).await
         };
 
-        let (response, server) = tokio::time::timeout(
-            Duration::from_secs(10),
-            futures_util::future::join(client, server),
-        )
-        .await?;
+        let (response, server) =
+            tokio::time::timeout(timeout, futures_util::future::join(client, server)).await?;
 
         Ok((String::from_utf8(response?)?, server))
     })

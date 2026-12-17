@@ -362,9 +362,22 @@ fn metadata_contention_returns_service_unavailable_and_preserves_current_bytes()
             200,
         );
 
-        fixture.database.execute_batch("BEGIN IMMEDIATE")?;
-        let response = fixture.exchange(&request("PUT", "/photos/busy", "replacement", &[]))?;
-        fixture.database.execute_batch("ROLLBACK")?;
+        let replacement = request("PUT", "/photos/busy", "replacement", &[]);
+        let transaction = fixture
+            .database
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+
+        // A write ahead of this PUT on the metadata worker can use a full
+        // five-second SQLite busy timeout before the PUT starts its own wait.
+        let (response, outcome) = exchange_with_timeout(
+            &fixture.runtime,
+            &fixture.service,
+            &replacement,
+            Duration::from_secs(20),
+        )?;
+        transaction.rollback()?;
+        outcome?;
+
         status(&response, 503);
         assert!(response.contains("<Code>ServiceUnavailable</Code>"));
         assert_eq!(bytes(fixture, "busy"), b"predecessor");
