@@ -74,7 +74,8 @@ internal sealed class Connection : HttpClientFactory
           throw new InvalidOperationException("Unexpected SDK origin");
         }
 
-        var socket = new Socket(SocketType.Stream, ProtocolType.Tcp);
+        // The macOS sandbox can reject a dual-mode socket even for 127.0.0.1.
+        var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
 
         try
         {
