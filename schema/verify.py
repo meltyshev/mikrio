@@ -2419,8 +2419,9 @@ class LocalSchemaTests(unittest.TestCase):
                     row[3] for row in self.db.execute("EXPLAIN QUERY PLAN " + query)
                 )
 
-                self.assertIn(f"SCAN r USING INDEX {index}", plan)
-                self.assertIn("SEARCH b USING INDEX", plan)
+                # SQLite 3.55 reports these partial index scans as covering.
+                self.assertRegex(plan, rf"SCAN r USING (?:COVERING )?INDEX {index}\b")
+                self.assertRegex(plan, r"SEARCH b USING (?:COVERING )?INDEX ")
                 self.assertNotIn("AUTOMATIC", plan)
                 self.assertNotIn("TEMP B-TREE", plan)
 
